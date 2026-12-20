@@ -56,8 +56,11 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
       </div>
       <div className="chat-input-group">
         <input
+          id="chat-message-input"
+          name="chatMessage"
           type="text"
           placeholder="Type a message..."
+          aria-label="Chat message"
           value={inputMessage}
           onChange={(e) => setInputMessage(e.target.value)}
           onKeyPress={handleKeyPress}

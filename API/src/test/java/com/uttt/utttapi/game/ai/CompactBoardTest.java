@@ -1,0 +1,88 @@
+package com.uttt.utttapi.game.ai;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+import java.util.HashSet;
+import java.util.List;
+import java.util.Random;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import com.uttt.utttapi.game.GameOutcomeResolver;
+import com.uttt.utttapi.game.UltimateTicTacToe;
+import com.uttt.utttapi.game.state.BoardState;
+import com.uttt.utttapi.room.GameResult;
+
+class CompactBoardTest {
+
+    @Test
+    void differentialMatchesUltimateTicTacToeAcrossRandomGames() {
+        Random rng = new Random(42L);
+        int[] moves = new int[81];
+
+        for (int gameIdx = 0; gameIdx < 300; gameIdx++) {
+            UltimateTicTacToe refGame = new UltimateTicTacToe();
+            CompactBoard compact = new CompactBoard();
+
+            for (int ply = 0; ply < 81; ply++) {
+                BoardState refBoard = refGame.getState().getHistory().getLast();
+                CompactBoard rebuilt = CompactBoard.fromBoardState(refBoard);
+
+                assertEquals(rebuilt.hash(), compact.hash(),
+                        "Zobrist hash mismatch at game " + gameIdx + " ply " + ply);
+                assertEquals(refBoard.getAvailableBoard(), compact.availableBoard(),
+                        "availableBoard mismatch at game " + gameIdx + " ply " + ply);
+                assertEquals(refBoard.getXIsNext(), compact.xIsNext(),
+                        "xIsNext mismatch at game " + gameIdx + " ply " + ply);
+
+                GameResult refOutcome = GameOutcomeResolver.resolveOutcome(refGame.getState()).orElse(null);
+                GameResult compactOutcome = compact.getOutcome();
+                assertEquals(refOutcome, compactOutcome,
+                        "Outcome mismatch at game " + gameIdx + " ply " + ply);
+
+                int count = compact.generateLegalMoves(moves);
+                if (refOutcome != null) {
+                    assertEquals(0, count, "Expected no legal moves on terminal board");
+                    break;
+                }
+
+                // Verify undo preserves exact hash and state
+                int chosenEncoded = moves[rng.nextInt(count)];
+                int b = CompactBoard.decodeBoard(chosenEncoded);
+                int s = CompactBoard.decodeSquare(chosenEncoded);
+                long hashBefore = compact.hash();
+                int availBefore = compact.availableBoard();
+                boolean turnBefore = compact.xIsNext();
+                int undo = compact.applyMove(b, s);
+                compact.undoMove(b, s, undo);
+                assertEquals(hashBefore, compact.hash(), "Hash mismatch after undo");
+                assertEquals(availBefore, compact.availableBoard(), "availableBoard mismatch after undo");
+                assertEquals(turnBefore, compact.xIsNext(), "xIsNext mismatch after undo");
+
+                // Spot-check bigSquares match
+                List<String> refBig = refBoard.getBigSquares();
+                Set<Integer> compactMoves = new HashSet<>();
+                for (int i = 0; i < count; i++) {
+                    compactMoves.add(moves[i]);
+                }
+                for (int bi = 0; bi < 9; bi++) {
+                    String val = refBig.get(bi);
+                    int bit = 1 << bi;
+                    assertEquals("X".equals(val), (compact.bigX & bit) != 0);
+                    assertEquals("O".equals(val), (compact.bigO & bit) != 0);
+                    assertEquals("/".equals(val), (compact.bigDraw & bit) != 0);
+                }
+
+                // Apply chosen move to both implementations
+                assertNotNull(refGame.makeMove(s, b),
+                        "Reference game rejected compact-legal move b=" + b + " s=" + s);
+                compact.applyMove(b, s);
+
+                assertEquals(compactMoves.contains(chosenEncoded), true);
+            }
+        }
+    }
+}

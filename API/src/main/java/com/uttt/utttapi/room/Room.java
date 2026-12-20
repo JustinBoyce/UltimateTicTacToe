@@ -5,6 +5,7 @@ import java.util.UUID;
 
 import com.corundumstudio.socketio.SocketIOClient;
 import com.uttt.utttapi.game.UltimateTicTacToe;
+import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.state.State;
 
 import lombok.Data;
@@ -18,6 +19,9 @@ public class Room {
     private UltimateTicTacToe game;
     private RoomStatus status;
     private GameResult gameResult;
+    private GameMode gameMode = GameMode.PVP;
+    private AiDifficulty aiDifficulty;
+    private String aiRole;
     private Instant createdAt;
     private Instant lastActivity;
     private Instant disconnectTime;
@@ -41,8 +45,24 @@ public class Room {
         this.lastActivity = Instant.now();
     }
 
+    public boolean isAiGame() {
+        return gameMode == GameMode.AI;
+    }
+
     public boolean isFull() {
+        if (isAiGame()) {
+            return true;
+        }
         return player1 != null && player2 != null;
+    }
+
+    public boolean isAiTurn() {
+        if (!isAiGame() || aiRole == null || game == null || game.getState() == null
+                || game.getState().getHistory() == null || game.getState().getHistory().isEmpty()) {
+            return false;
+        }
+        boolean xIsNext = Boolean.TRUE.equals(game.getState().getHistory().getLast().getXIsNext());
+        return "X".equals(aiRole) ? xIsNext : !xIsNext;
     }
 
     public String getPlayerRole(SocketIOClient client) {

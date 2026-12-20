@@ -34,6 +34,7 @@ Almost all **remote** and **session** state is in **[`hooks/useGameSession/`](sr
 | `socket` | Same singleton from `getSocket()` |
 | `isConnected`, `statusMessage`, `errorMessage` | Connection and user-facing status |
 | `currentRoom`, `playerRole`, `roomStatus` | Which room you are in and server room phase |
+| `gameMode`, `aiDifficulty`, `aiRole` | Whether the room is `PVP` or `AI`, selected difficulty, and AI mark |
 | `gameHistory` | Full move history from `state_update` |
 | `chatMessages` | Chat lines from `get_message` |
 | `wasInRoom`, `reconnectTimeout` | Internal: room id on disconnect; 60s timer when opponent disconnects |
@@ -50,9 +51,9 @@ So: **server → hook listeners → React state → props down**. **User actions
 
 [`App.tsx`](src/App.tsx) is a thin shell: it calls `useGameSession()` and branches on `currentRoom`.
 
-1. **`currentRoom === null`** → **`RoomManager`** (create/join by room id). Disabled until `isConnected`.
-2. **`currentRoom` set** → **`InRoomPanel`**: chat and leave button always; game UI only when in progress.
-3. **`roomStatus === 'IN_PROGRESS'`** (`isInGame`) → **`GameControls`** (until the game is terminal) + **`Game`**. Before that (e.g. `WAITING_FOR_PLAYER` or `WAITING_RECONNECT`), you are “in a room” but **`Game` is not rendered**—only chat, leave, and status text in **`AppHeader`**.
+1. **`currentRoom === null`** → **`RoomManager`** (create/join by room id, or start a game vs Computer with difficulty `EASY`/`MEDIUM`/`HARD` and mark `X`/`O`/`RANDOM`). Disabled until `isConnected`.
+2. **`currentRoom` set** → **`InRoomPanel`**: leave button always; chat only in `PVP` rooms (hidden in `AI` rooms); game UI only when in progress.
+3. **`roomStatus === 'IN_PROGRESS'`** (`isInGame`) → **`GameControls`** (until the game is terminal) + **`Game`**. Before that (e.g. `WAITING_FOR_PLAYER` or `WAITING_RECONNECT`), you are “in a room” but **`Game` is not rendered**—only chat (for PvP), leave, and status text in **`AppHeader`**.
 
 When the opponent disconnects (`WAITING_RECONNECT`), the remaining player sees **“Opponent disconnected. Waiting for reconnection…”** in the status bar only. The board reappears when `player_reconnected` sets `roomStatus` back to `IN_PROGRESS`.
 

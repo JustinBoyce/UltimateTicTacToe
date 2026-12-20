@@ -13,6 +13,8 @@ function App() {
         statusMessage={session.statusMessage}
         currentRoom={session.currentRoom}
         playerRole={session.playerRole}
+        gameMode={session.gameMode}
+        aiDifficulty={session.aiDifficulty}
         errorMessage={session.errorMessage}
         onDismissError={session.dismissError}
       />
@@ -20,6 +22,7 @@ function App() {
       {!session.currentRoom ? (
         <RoomManager
           onCreateRoom={session.createRoom}
+          onCreateAiRoom={session.createAiRoom}
           onJoinRoom={session.joinRoom}
           disabled={!session.isConnected}
         />
@@ -30,6 +33,8 @@ function App() {
           gameIsTerminal={session.gameIsTerminal}
           currentRoom={session.currentRoom}
           playerRole={session.playerRole}
+          gameMode={session.gameMode}
+          aiDifficulty={session.aiDifficulty}
           gameHistory={session.gameHistory}
           chatMessages={session.chatMessages}
           onResetBoard={session.resetBoard}

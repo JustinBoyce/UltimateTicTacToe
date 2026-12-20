@@ -4,12 +4,15 @@ import { isGameTerminal } from '../../game/gameUtils';
 import { createInitialGameHistory } from '../../game/initialGameState';
 import { clearRoomSession } from '../../utils/roomSession';
 import type {
+  AiDifficulty,
   BoardState,
   Message,
   CreateRoomPayload,
+  CreateAiRoomPayload,
   JoinRoomPayload,
   SetAlmostWonPayload,
   SendMessagePayload,
+  GameMode,
   PlayerRole,
   RoomStatus,
   LeaveRoomPayload,
@@ -26,6 +29,9 @@ export function useGameSession(): UseGameSessionResult {
   const [currentRoom, setCurrentRoom] = useState<string | null>(null);
   const [playerRole, setPlayerRole] = useState<PlayerRole>(null);
   const [roomStatus, setRoomStatus] = useState<RoomStatus | null>(null);
+  const [gameMode, setGameMode] = useState<GameMode>('PVP');
+  const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty | null>(null);
+  const [aiRole, setAiRole] = useState<PlayerRole>(null);
   const [gameHistory, setGameHistory] = useState<BoardState[]>(() =>
     createInitialGameHistory()
   );
@@ -60,6 +66,9 @@ export function useGameSession(): UseGameSessionResult {
     setCurrentRoom(null);
     setPlayerRole(null);
     setRoomStatus(null);
+    setGameMode('PVP');
+    setAiDifficulty(null);
+    setAiRole(null);
     setGameHistory(createInitialGameHistory());
     setChatMessages([]);
     setErrorMessage(null);
@@ -83,6 +92,9 @@ export function useGameSession(): UseGameSessionResult {
         setCurrentRoom,
         setPlayerRole,
         setRoomStatus,
+        setGameMode,
+        setAiDifficulty,
+        setAiRole,
         setGameHistory,
         setChatMessages,
         setErrorMessage,
@@ -104,6 +116,13 @@ export function useGameSession(): UseGameSessionResult {
   const createRoom = useCallback(
     (payload: CreateRoomPayload) => {
       socket.emit('create_room', payload);
+    },
+    [socket]
+  );
+
+  const createAiRoom = useCallback(
+    (payload: CreateAiRoomPayload) => {
+      socket.emit('create_ai_room', payload);
     },
     [socket]
   );
@@ -167,6 +186,9 @@ export function useGameSession(): UseGameSessionResult {
     currentRoom,
     playerRole,
     roomStatus,
+    gameMode,
+    aiDifficulty,
+    aiRole,
     gameHistory,
     chatMessages,
     errorMessage,
@@ -175,6 +197,7 @@ export function useGameSession(): UseGameSessionResult {
     gameIsTerminal,
     dismissError,
     createRoom,
+    createAiRoom,
     joinRoom,
     sendMessage,
     resetBoard,

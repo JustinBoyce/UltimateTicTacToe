@@ -6,7 +6,9 @@ import java.util.UUID;
 import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
+import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.state.State;
+import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.GameResult;
 import com.uttt.utttapi.room.RecordStatus;
 import com.uttt.utttapi.room.RoomStatus;
@@ -47,6 +49,17 @@ public class RoomEntity {
     @Enumerated(EnumType.STRING)
     @Column(name = "game_result", length = 32)
     private GameResult gameResult;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "game_mode", nullable = false, length = 16)
+    private GameMode gameMode = GameMode.PVP;
+
+    @Enumerated(EnumType.STRING)
+    @Column(name = "ai_difficulty", length = 16)
+    private AiDifficulty aiDifficulty;
+
+    @Column(name = "ai_role", length = 1)
+    private String aiRole;
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "game_state", nullable = false, columnDefinition = "jsonb")

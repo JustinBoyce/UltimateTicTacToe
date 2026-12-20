@@ -2,6 +2,9 @@
 
 export type SquareValue = 'X' | 'O' | null | '/';
 export type PlayerRole = 'X' | 'O' | null;
+export type GameMode = 'PVP' | 'AI';
+export type AiDifficulty = 'EASY' | 'MEDIUM' | 'HARD';
+export type PreferredRole = 'X' | 'O' | 'RANDOM';
 export type RoomStatus = 'WAITING_FOR_PLAYER' | 'IN_PROGRESS' | 'WAITING_RECONNECT' | 'ENDED';
 export type MessageType = 'SERVER' | 'CLIENT' | 'ROOM_CREATED' | 'PLAYER_JOINED' | 
   'PLAYER_DISCONNECTED' | 'PLAYER_RECONNECTED' | 'ROOM_TIMEOUT' | 'GAME_STARTED';
@@ -28,6 +31,9 @@ export interface RoomMessage extends Message {
   playerRole?: PlayerRole;
   roomStatus: RoomStatus;
   playerToken?: string;
+  gameMode?: GameMode;
+  aiDifficulty?: AiDifficulty | null;
+  aiRole?: PlayerRole;
 }
 
 export interface MoveMade {
@@ -45,6 +51,13 @@ export interface StateMessage extends Message {
 export interface CreateRoomPayload {
   type: 'CLIENT';
   room?: string;
+  message?: string;
+}
+
+export interface CreateAiRoomPayload {
+  type: 'CLIENT';
+  difficulty: AiDifficulty;
+  preferredRole: PreferredRole;
   message?: string;
 }
 

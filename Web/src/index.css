@@ -188,12 +188,87 @@ li button:hover {
 }
 
 .room-id,
-.player-role {
+.player-role,
+.ai-badge {
     padding: 4px 12px;
     background: #3498db;
     color: white;
     border-radius: 4px;
     font-weight: 600;
+}
+
+.ai-badge {
+    background: #27ae60;
+}
+
+.ai-setup-section {
+    max-width: 400px;
+    margin: 24px auto 0;
+    padding-top: 20px;
+    border-top: 1px solid #e0e0e0;
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+}
+
+.ai-setup-section h3 {
+    margin: 0;
+    color: #2c3e50;
+}
+
+.ai-option-group {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    text-align: left;
+}
+
+.ai-option-label {
+    font-size: 0.9rem;
+    font-weight: 600;
+    color: #34495e;
+}
+
+.ai-option-buttons {
+    display: flex;
+    gap: 8px;
+}
+
+.ai-option-button {
+    flex: 1;
+    background: #f8f9fa;
+    color: #2c3e50;
+    border: 2px solid #e0e0e0;
+    padding: 8px 6px;
+    white-space: nowrap;
+}
+
+.ai-option-button:not(.selected):hover:not(:disabled) {
+    background: #e9ecef;
+}
+
+.ai-option-button.selected {
+    background: #3498db;
+    color: white;
+    border-color: #3498db;
+}
+
+.ai-option-button.selected:hover:not(:disabled) {
+    background: #2980b9;
+    border-color: #2980b9;
+}
+
+.ai-option-button:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+}
+
+.ai-start-button {
+    background: #27ae60;
+}
+
+.ai-start-button:hover:not(:disabled) {
+    background: #219a52;
 }
 
 .error-message {

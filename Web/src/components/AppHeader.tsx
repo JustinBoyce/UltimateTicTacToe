@@ -1,12 +1,19 @@
-import type { PlayerRole } from '../types';
+import type { AiDifficulty, GameMode, PlayerRole } from '../types';
 
 export interface AppHeaderProps {
   isConnected: boolean;
   statusMessage: string;
   currentRoom: string | null;
   playerRole: PlayerRole;
+  gameMode: GameMode;
+  aiDifficulty: AiDifficulty | null;
   errorMessage: string | null;
   onDismissError: () => void;
+}
+
+function formatDifficulty(difficulty: AiDifficulty | null): string {
+  if (!difficulty) return '';
+  return difficulty.charAt(0) + difficulty.slice(1).toLowerCase();
 }
 
 export default function AppHeader({
@@ -14,6 +21,8 @@ export default function AppHeader({
   statusMessage,
   currentRoom,
   playerRole,
+  gameMode,
+  aiDifficulty,
   errorMessage,
   onDismissError,
 }: AppHeaderProps) {
@@ -27,6 +36,11 @@ export default function AppHeader({
         </span>
         <span className="status-text">{statusMessage}</span>
         {currentRoom && <span className="room-id">Room: {currentRoom}</span>}
+        {currentRoom && gameMode === 'AI' && (
+          <span className="ai-badge">
+            vs Computer{aiDifficulty ? ` (${formatDifficulty(aiDifficulty)})` : ''}
+          </span>
+        )}
         {playerRole && (
           <span className="player-role">You are: {playerRole}</span>
         )}

@@ -1,7 +1,14 @@
 import Game from '../game/Game';
 import Chat from './Chat';
 import GameControls from './GameControls';
-import type { BoardState, Message, PlayerRole, SendMessagePayload } from '../types';
+import type {
+  AiDifficulty,
+  BoardState,
+  GameMode,
+  Message,
+  PlayerRole,
+  SendMessagePayload,
+} from '../types';
 
 export interface InRoomPanelProps {
   isConnected: boolean;
@@ -9,6 +16,8 @@ export interface InRoomPanelProps {
   gameIsTerminal: boolean;
   currentRoom: string;
   playerRole: PlayerRole;
+  gameMode: GameMode;
+  aiDifficulty: AiDifficulty | null;
   gameHistory: BoardState[];
   chatMessages: Message[];
   onResetBoard: () => void;
@@ -23,6 +32,8 @@ export default function InRoomPanel({
   gameIsTerminal,
   currentRoom,
   playerRole,
+  gameMode,
+  aiDifficulty,
   gameHistory,
   chatMessages,
   onResetBoard,
@@ -30,6 +41,8 @@ export default function InRoomPanel({
   onLeaveRoom,
   onSendMessage,
 }: InRoomPanelProps) {
+  const isAiGame = gameMode === 'AI';
+
   return (
     <div className="game-container">
       {isInGame && (
@@ -44,18 +57,22 @@ export default function InRoomPanel({
             history={gameHistory}
             playerRole={playerRole}
             currentRoom={currentRoom}
+            isAiGame={isAiGame}
+            aiDifficulty={aiDifficulty}
             onPlayAgain={onResetBoard}
             onBackToLobby={onLeaveRoom}
           />
         </>
       )}
 
-      <Chat
-        room={currentRoom}
-        onSendMessage={onSendMessage}
-        messages={chatMessages}
-        disabled={!isConnected}
-      />
+      {!isAiGame && (
+        <Chat
+          room={currentRoom}
+          onSendMessage={onSendMessage}
+          messages={chatMessages}
+          disabled={!isConnected}
+        />
+      )}
 
       <button
         type="button"

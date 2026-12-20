@@ -1,6 +1,6 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useEffect } from 'react';
 import getSocket from '../service/socket';
-import { BoardState, PlayerRole, MoveMadePayload } from '../types';
+import { AiDifficulty, BoardState, PlayerRole, MoveMadePayload } from '../types';
 import GameInfo from './GameInfo';
 import GameBoard from './GameBoard';
 import PostGameActions from './PostGameActions';
@@ -14,6 +14,8 @@ interface GameProps {
   history?: BoardState[];
   playerRole: PlayerRole;
   currentRoom: string;
+  isAiGame?: boolean;
+  aiDifficulty?: AiDifficulty | null;
   onPlayAgain: () => void;
   onBackToLobby: () => void;
 }
@@ -30,6 +32,7 @@ export default function Game({
     }],
     playerRole,
     currentRoom,
+    isAiGame = false,
     onPlayAgain,
     onBackToLobby,
 }: GameProps) {
@@ -37,6 +40,12 @@ export default function Game({
     const socket = getSocket();
     // Track the step number the user has manually navigated to
     const [userStepNumber, setUserStepNumber] = useState<number | null>(null);
+
+    useEffect(() => {
+        if (history.length <= 1) {
+            setUserStepNumber(null);
+        }
+    }, [history.length]);
 
     const effectiveStepNumber = useMemo(() => {
         return calculateEffectiveStepNumber(history.length, userStepNumber);
@@ -54,7 +63,7 @@ export default function Game({
 
     // Check if it's the player's turn
     const isPlayerTurn = playerRole === 'X' ? xIsNext : !xIsNext;
-    const canMakeMove = isPlayerTurn && !winner;
+    const canMakeMove = isPlayerTurn && !winner && !isDraw;
 
     // Handle stepNumber changes from child component
     const handleStepNumberChange = (newStepNumber: number): void => {
@@ -85,7 +94,7 @@ export default function Game({
         <div className="game">
             {!canMakeMove && !winner && !isDraw && (
                 <div className="turn-indicator">
-                    Waiting for opponent's turn...
+                    {isAiGame ? 'Computer is thinking...' : "Waiting for opponent's turn..."}
                 </div>
             )}
             <GameBoard 
@@ -101,6 +110,7 @@ export default function Game({
                 isDraw={isDraw}
                 onStepNumberChange={handleStepNumberChange}
                 playerRole={playerRole}
+                isAiGame={isAiGame}
             />
             {terminalAtEnd && atLatestStep && (
                 <PostGameActions

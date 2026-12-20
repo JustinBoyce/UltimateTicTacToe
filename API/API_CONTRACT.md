@@ -38,6 +38,9 @@ interface RoomMessage extends Message {
   playerRole?: "X" | "O";
   roomStatus: "WAITING_FOR_PLAYER" | "IN_PROGRESS" | "WAITING_RECONNECT" | "ENDED";
   playerToken?: string;  // Seat token (UUID); required for reconnect_to_room
+  gameMode?: "PVP" | "AI";
+  aiDifficulty?: "EASY" | "MEDIUM" | "HARD";
+  aiRole?: "X" | "O";
 }
 ```
 
@@ -115,6 +118,25 @@ socket.on('player_joined', (data) => {
   console.log('Token:', data.playerToken); // Store for reconnect after refresh/API restart
 });
 ```
+
+---
+
+### `create_ai_room`
+Creates a new single-player room against the server-side computer opponent. The room starts immediately in `IN_PROGRESS`.
+
+**Payload:**
+```typescript
+{
+  type: "CLIENT",
+  difficulty: "EASY" | "MEDIUM" | "HARD",
+  preferredRole?: "X" | "O" | "RANDOM",  // Defaults to random if omitted
+  message?: string
+}
+```
+
+**Response Events:**
+- Success: `player_joined` (RoomMessage) + `game_started` (RoomMessage) + `state_update` (StateMessage), all populated with `gameMode: "AI"`, `aiDifficulty`, and `aiRole`. If `aiRole === "X"`, the server schedules the computer's opening move asynchronously and emits a follow-up `state_update`.
+- Error: `error` (Message) — invalid difficulty/role or client already in a room.
 
 ---
 

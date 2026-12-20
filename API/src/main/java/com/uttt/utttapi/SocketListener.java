@@ -6,10 +6,13 @@ import com.corundumstudio.socketio.SocketIOServer;
 import com.corundumstudio.socketio.listener.ConnectListener;
 import com.corundumstudio.socketio.listener.DataListener;
 import com.corundumstudio.socketio.listener.DisconnectListener;
+import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
+import com.uttt.utttapi.messages.clientMessages.CreateAiRoom;
 import com.uttt.utttapi.messages.clientMessages.MoveMade;
 import com.uttt.utttapi.messages.serverMessages.RoomMessage;
+import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.Room;
 import com.uttt.utttapi.service.RoomService;
 import com.uttt.utttapi.service.SocketService;
@@ -32,6 +35,7 @@ public class SocketListener {
         this.server.addConnectListener(onConnected());
         this.server.addDisconnectListener(onDisconnected());
         this.server.addEventListener("create_room", Message.class, onCreateRoom());
+        this.server.addEventListener("create_ai_room", CreateAiRoom.class, onCreateAiRoom());
         this.server.addEventListener("join_room", Message.class, onJoinRoom());
         this.server.addEventListener("reconnect_to_room", Message.class, onReconnectToRoom());
         this.server.addEventListener("send_message", Message.class, onChatReceived());
@@ -93,10 +97,37 @@ public class SocketListener {
                         room.getRoomId(),
                         role,
                         room.getStatus(),
-                        token));
+                        token,
+                        GameMode.PVP,
+                        null,
+                        null));
                 log.info("Room {} created by client {}", room.getRoomId(), senderClient.getSessionId());
             } else {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Failed to create room"));
+            }
+        };
+    }
+
+    private DataListener<CreateAiRoom> onCreateAiRoom() {
+        return (senderClient, data, ackSender) -> {
+            AiDifficulty difficulty = AiDifficulty.fromString(data != null ? data.getDifficulty() : null);
+            if (difficulty == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER,
+                        "Valid AI difficulty is required (EASY, MEDIUM, or HARD)"));
+                return;
+            }
+            String preferredRole = data.getPreferredRole();
+            if (preferredRole != null && !preferredRole.isBlank()
+                    && !"X".equalsIgnoreCase(preferredRole)
+                    && !"O".equalsIgnoreCase(preferredRole)
+                    && !"RANDOM".equalsIgnoreCase(preferredRole)) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER,
+                        "Preferred role must be X, O, or RANDOM"));
+                return;
+            }
+            Room room = roomService.createAiRoom(senderClient, difficulty, preferredRole);
+            if (room == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Failed to create AI room"));
             }
         };
     }
@@ -118,11 +149,14 @@ public class SocketListener {
                 senderClient.sendEvent("player_joined", new RoomMessage(
                         MessageType.SERVER,
                         "Joined room successfully",
-                        roomId,
+                        room.getRoomId(),
                         role,
                         room.getStatus(),
-                        token));
-                log.info("Client {} joined room {} as {}", senderClient.getSessionId(), roomId, role);
+                        token,
+                        room.getGameMode(),
+                        room.getAiDifficulty(),
+                        room.getAiRole()));
+                log.info("Client {} joined room {} as {}", senderClient.getSessionId(), room.getRoomId(), role);
             } else {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER,
                         "Failed to join room. Room may not exist or be full."));

@@ -2,6 +2,7 @@ package com.uttt.utttapi.persistence;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.UUID;
@@ -10,6 +11,9 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.dao.DataIntegrityViolationException;
+import com.uttt.utttapi.game.ai.AiDifficulty;
+import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.GameResult;
 import com.uttt.utttapi.room.RecordStatus;
 import com.uttt.utttapi.room.Room;
@@ -61,6 +65,37 @@ class RoomPersistenceIntegrationTest extends PostgresIntegrationTestBase {
         RoomEntity second = roomPersistenceService.insertNewRoom(roomId, UUID.randomUUID());
         assertTrue(second.getId() > first.getId());
         assertEquals(RecordStatus.ACTIVE, second.getRecordStatus());
+    }
+
+    @Test
+    void insertAndLoadActiveAiRoom() {
+        String roomId = roomIdGenerator.generateUniqueActiveRoomId();
+        UUID humanToken = UUID.randomUUID();
+        RoomEntity entity = roomPersistenceService.insertNewAiRoom(
+                roomId, humanToken, "X", AiDifficulty.HARD, "O");
+        assertNotNull(entity.getId());
+
+        Room loaded = roomPersistenceService.findActiveByRoomId(roomId).orElseThrow();
+        assertEquals(GameMode.AI, loaded.getGameMode());
+        assertEquals(AiDifficulty.HARD, loaded.getAiDifficulty());
+        assertEquals("O", loaded.getAiRole());
+        assertEquals(RoomStatus.IN_PROGRESS, loaded.getStatus());
+
+        // Soft close preserves AI metadata for analytics
+        roomPersistenceService.softClose(loaded, GameResult.X_WIN);
+        RoomEntity closed = roomRepository.findById(entity.getId()).orElseThrow();
+        assertEquals(RecordStatus.INACTIVE, closed.getRecordStatus());
+        assertEquals(GameResult.X_WIN, closed.getGameResult());
+        assertEquals(GameMode.AI, closed.getGameMode());
+        assertEquals(AiDifficulty.HARD, closed.getAiDifficulty());
+        assertEquals("O", closed.getAiRole());
+    }
+
+    @Test
+    void rejectsInconsistentPvpWithAiFieldsViaCheckConstraint() {
+        RoomEntity bad = roomMapper.toNewEntity("BAD123", UUID.randomUUID());
+        bad.setAiDifficulty(AiDifficulty.EASY);
+        assertThrows(DataIntegrityViolationException.class, () -> roomRepository.saveAndFlush(bad));
     }
 
     @Test

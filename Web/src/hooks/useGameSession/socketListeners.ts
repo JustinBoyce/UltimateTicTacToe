@@ -46,11 +46,26 @@ export function registerGameSessionSocketListeners(
     setCurrentRoom,
     setPlayerRole,
     setRoomStatus,
+    setGameMode,
+    setAiDifficulty,
+    setAiRole,
     setGameHistory,
     setChatMessages,
     setErrorMessage,
     setStatusMessage,
   } = setters;
+
+  const applyRoomModeMeta = (data: RoomMessage) => {
+    const mode = data.gameMode ?? 'PVP';
+    setGameMode(mode);
+    setAiDifficulty(mode === 'AI' ? (data.aiDifficulty ?? null) : null);
+    setAiRole(mode === 'AI' ? (data.aiRole ?? null) : null);
+    return {
+      gameMode: mode,
+      aiDifficulty: mode === 'AI' ? (data.aiDifficulty ?? null) : null,
+      aiRole: mode === 'AI' ? (data.aiRole ?? null) : null,
+    };
+  };
 
   const tryReconnectOnConnect = () => {
     const roomFromDisconnect = wasInRoomRef.current;
@@ -62,6 +77,11 @@ export function registerGameSessionSocketListeners(
     if (stored) {
       setCurrentRoom(stored.roomId);
       setPlayerRole(stored.playerRole);
+      if (stored.gameMode === 'AI') {
+        setGameMode('AI');
+        setAiDifficulty(stored.aiDifficulty ?? null);
+        setAiRole(stored.aiRole ?? null);
+      }
       attemptRoomReconnect(stored.roomId, stored.playerToken);
     }
   };
@@ -86,29 +106,31 @@ export function registerGameSessionSocketListeners(
   socket.on('player_joined', (data: RoomMessage) => {
     const room = data.room || null;
     const role = data.playerRole || null;
+    const aiMeta = applyRoomModeMeta(data);
     setCurrentRoom(room);
     setPlayerRole(role);
     setRoomStatus(data.roomStatus);
-    setStatusMessage('Joined room');
+    setStatusMessage(aiMeta.gameMode === 'AI' ? 'Game started vs Computer' : 'Joined room');
     setErrorMessage(null);
     setWasInRoom(null);
     wasInRoomRef.current = null;
     reconnect.clearReconnectFlags();
     clearReconnectRetryTimer();
     if (room && role && data.playerToken) {
-      saveRoomSession(room, role, data.playerToken);
+      saveRoomSession(room, role, data.playerToken, aiMeta);
     }
   });
 
   socket.on('game_started', (data: RoomMessage) => {
+    const aiMeta = applyRoomModeMeta(data);
     setRoomStatus(data.roomStatus);
-    setStatusMessage('Game started!');
+    setStatusMessage(aiMeta.gameMode === 'AI' ? 'Game started vs Computer!' : 'Game started!');
     setErrorMessage(null);
     const room = data.room || currentRoomRef.current;
     const role = data.playerRole || playerRoleRef.current;
     const token = data.playerToken ?? loadRoomSession()?.playerToken;
     if (room && role && token) {
-      saveRoomSession(room, role, token);
+      saveRoomSession(room, role, token, aiMeta);
     }
   });
 
@@ -121,6 +143,9 @@ export function registerGameSessionSocketListeners(
   });
 
   socket.on('player_reconnected', (data: RoomMessage) => {
+    const aiMeta = applyRoomModeMeta(data);
+    const wasSelfReconnect =
+      pendingSelfReconnectRef.current || aiMeta.gameMode === 'AI';
     setRoomStatus(data.roomStatus);
     const room = data.room || null;
     const role = data.playerRole || null;
@@ -131,15 +156,14 @@ export function registerGameSessionSocketListeners(
     clearReconnectTimeout();
     reconnect.clearReconnectFlags();
     clearReconnectRetryTimer();
-    if (pendingSelfReconnectRef.current) {
+    if (wasSelfReconnect) {
       setStatusMessage('You reconnected! Game resumed.');
-      pendingSelfReconnectRef.current = false;
     } else {
       setStatusMessage('Opponent reconnected! Game resumed.');
     }
     const token = data.playerToken ?? loadRoomSession()?.playerToken;
     if (room && role && token) {
-      saveRoomSession(room, role, token);
+      saveRoomSession(room, role, token, aiMeta);
     }
   });
 

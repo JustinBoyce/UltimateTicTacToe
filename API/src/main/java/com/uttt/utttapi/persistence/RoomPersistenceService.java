@@ -9,6 +9,7 @@ import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.room.GameResult;
 import com.uttt.utttapi.room.RecordStatus;
 import com.uttt.utttapi.room.Room;
@@ -27,6 +28,17 @@ public class RoomPersistenceService {
     @Transactional
     public RoomEntity insertNewRoom(String roomId, UUID playerXToken) {
         RoomEntity entity = roomMapper.toNewEntity(roomId, playerXToken);
+        return roomRepository.save(entity);
+    }
+
+    @Transactional
+    public RoomEntity insertNewAiRoom(
+            String roomId,
+            UUID humanToken,
+            String humanRole,
+            AiDifficulty aiDifficulty,
+            String aiRole) {
+        RoomEntity entity = roomMapper.toNewAiEntity(roomId, humanToken, humanRole, aiDifficulty, aiRole);
         return roomRepository.save(entity);
     }
 

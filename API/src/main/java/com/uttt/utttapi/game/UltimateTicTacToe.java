@@ -42,9 +42,13 @@ public class UltimateTicTacToe {
     public State makeMove(int squareIndex, int boardIndex) {
         BoardState currentBoardState = this.state.getHistory().getLast();
 
-        // Check if the move was valid and just return the current board state if not
+        if (squareIndex < 0 || squareIndex > 8 || boardIndex < 0 || boardIndex > 8) {
+            return null;
+        }
+
+        // Check if the move was valid and return null if not
         if(currentBoardState.getAvailableBoard() != 4 && currentBoardState.getAvailableBoard() != boardIndex) {
-            return this.state;
+            return null;
         }
 
         // use stream to create a mutable copy of the list
@@ -135,7 +139,7 @@ public class UltimateTicTacToe {
         );
 
         for(String player: List.of("X", "O")) {
-            List<String> fixedSquares = squares.stream().toList();
+            List<String> fixedSquares = new ArrayList<>(squares);
 
             // Tied bigSquares work for both players
             for(int k = 0; k < fixedSquares.size(); k++) {
