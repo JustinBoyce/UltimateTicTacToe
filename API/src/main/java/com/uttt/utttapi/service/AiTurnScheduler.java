@@ -2,7 +2,9 @@ package com.uttt.utttapi.service;
 
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
@@ -26,18 +28,26 @@ import lombok.extern.slf4j.Slf4j;
 public class AiTurnScheduler {
 
     private static final long MIN_MOVE_DELAY_MS = 400L;
-    private static final int WORKER_THREADS = 2;
+    private static final int SEARCH_THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors()));
+    private static final int DELIVERY_THREADS = 2;
 
     private final UtttAiEngine aiEngine = new UtttAiEngine();
-    private final Map<String, ScheduledFuture<?>> pendingTasks = new ConcurrentHashMap<>();
-    private final Map<String, Long> activeTaskIds = new ConcurrentHashMap<>();
+    private final Map<String, ScheduledTaskState> activeTasks = new ConcurrentHashMap<>();
     private final AtomicLong taskIdSeq = new AtomicLong(0);
-    private final ScheduledExecutorService executor;
+    private final ExecutorService searchExecutor;
+    private final ScheduledExecutorService deliveryExecutor;
 
     public AiTurnScheduler() {
-        AtomicInteger counter = new AtomicInteger(1);
-        this.executor = Executors.newScheduledThreadPool(WORKER_THREADS, runnable -> {
-            Thread thread = new Thread(runnable, "uttt-ai-" + counter.getAndIncrement());
+        AtomicInteger searchCounter = new AtomicInteger(1);
+        this.searchExecutor = Executors.newFixedThreadPool(SEARCH_THREADS, runnable -> {
+            Thread thread = new Thread(runnable, "uttt-ai-search-" + searchCounter.getAndIncrement());
+            thread.setDaemon(true);
+            return thread;
+        });
+
+        AtomicInteger deliveryCounter = new AtomicInteger(1);
+        this.deliveryExecutor = Executors.newScheduledThreadPool(DELIVERY_THREADS, runnable -> {
+            Thread thread = new Thread(runnable, "uttt-ai-delivery-" + deliveryCounter.getAndIncrement());
             thread.setDaemon(true);
             return thread;
         });
@@ -45,50 +55,27 @@ public class AiTurnScheduler {
 
     /**
      * Computes an AI move off the Socket.IO event loop using an immutable {@link CompactBoard}
-     * snapshot and delivers it after enforcing a minimum UX delay.
+     * snapshot and delivers it on a separate delivery executor after enforcing a minimum UX delay.
      */
     public void scheduleAiMove(
             String roomId,
             CompactBoard boardSnapshot,
             AiDifficulty difficulty,
             Consumer<AiMove> onMoveReady) {
-        cancelPending(roomId);
-
-        long taskId = taskIdSeq.incrementAndGet();
-        activeTaskIds.put(roomId, taskId);
+        if (roomId == null) {
+            return;
+        }
+        ScheduledTaskState state = new ScheduledTaskState(taskIdSeq.incrementAndGet());
+        ScheduledTaskState previous = activeTasks.put(roomId, state);
+        if (previous != null) {
+            previous.cancel();
+        }
         long scheduledAtNanos = System.nanoTime();
 
-        ScheduledFuture<?> future = executor.schedule(() -> {
-            try {
-                if (!isActiveTask(roomId, taskId)) {
-                    return;
-                }
-                AiMove move = computeMoveSafely(roomId, boardSnapshot, difficulty);
-                if (move == null || !isActiveTask(roomId, taskId)) {
-                    return;
-                }
-                long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - scheduledAtNanos);
-                long remainingMs = MIN_MOVE_DELAY_MS - elapsedMs;
-                if (remainingMs > 0) {
-                    ScheduledFuture<?> delayed = executor.schedule(() -> deliverIfActive(roomId, taskId, move, onMoveReady),
-                            remainingMs, TimeUnit.MILLISECONDS);
-                    if (isActiveTask(roomId, taskId)) {
-                        pendingTasks.put(roomId, delayed);
-                    } else {
-                        delayed.cancel(false);
-                    }
-                } else {
-                    deliverIfActive(roomId, taskId, move, onMoveReady);
-                }
-            } catch (Exception ex) {
-                log.error("Unexpected failure while executing AI turn for room {}", roomId, ex);
-            }
-        }, 0, TimeUnit.MILLISECONDS);
-
-        if (isActiveTask(roomId, taskId)) {
-            pendingTasks.put(roomId, future);
-        } else {
-            future.cancel(false);
+        Future<?> searchFuture = searchExecutor.submit(
+                () -> runSearch(roomId, state, boardSnapshot, difficulty, scheduledAtNanos, onMoveReady));
+        if (!state.setSearchFuture(searchFuture)) {
+            searchFuture.cancel(false);
         }
     }
 
@@ -96,22 +83,55 @@ public class AiTurnScheduler {
         if (roomId == null) {
             return;
         }
-        activeTaskIds.remove(roomId);
-        ScheduledFuture<?> existing = pendingTasks.remove(roomId);
+        ScheduledTaskState existing = activeTasks.remove(roomId);
         if (existing != null) {
-            existing.cancel(false);
+            existing.cancel();
         }
     }
 
-    private boolean isActiveTask(String roomId, long taskId) {
-        Long current = activeTaskIds.get(roomId);
-        return current != null && current == taskId;
+    private void runSearch(
+            String roomId,
+            ScheduledTaskState state,
+            CompactBoard boardSnapshot,
+            AiDifficulty difficulty,
+            long scheduledAtNanos,
+            Consumer<AiMove> onMoveReady) {
+        try {
+            if (!state.isActive()) {
+                return;
+            }
+            AiMove move = computeMoveSafely(roomId, boardSnapshot, difficulty);
+            if (move == null || !state.isActive()) {
+                activeTasks.remove(roomId, state);
+                return;
+            }
+            long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - scheduledAtNanos);
+            long remainingMs = Math.max(0L, MIN_MOVE_DELAY_MS - elapsedMs);
+            ScheduledFuture<?> deliveryFuture = deliveryExecutor.schedule(
+                    () -> deliverIfActive(roomId, state, move, onMoveReady),
+                    remainingMs,
+                    TimeUnit.MILLISECONDS);
+            if (!state.setDeliveryFuture(deliveryFuture)) {
+                deliveryFuture.cancel(false);
+            }
+        } catch (Exception ex) {
+            activeTasks.remove(roomId, state);
+            log.error("Unexpected failure while executing AI turn for room {}", roomId, ex);
+        }
     }
 
-    private void deliverIfActive(String roomId, long taskId, AiMove move, Consumer<AiMove> onMoveReady) {
-        if (activeTaskIds.remove(roomId, taskId)) {
-            pendingTasks.remove(roomId);
+    private void deliverIfActive(
+            String roomId,
+            ScheduledTaskState state,
+            AiMove move,
+            Consumer<AiMove> onMoveReady) {
+        if (!activeTasks.remove(roomId, state) || !state.isActive()) {
+            return;
+        }
+        try {
             onMoveReady.accept(move);
+        } catch (Exception ex) {
+            log.error("Failed to deliver AI move {} for room {}", move, roomId, ex);
         }
     }
 
@@ -131,8 +151,51 @@ public class AiTurnScheduler {
 
     @PreDestroy
     public void shutdown() {
-        activeTaskIds.clear();
-        pendingTasks.clear();
-        executor.shutdownNow();
+        activeTasks.values().forEach(ScheduledTaskState::cancel);
+        activeTasks.clear();
+        searchExecutor.shutdownNow();
+        deliveryExecutor.shutdownNow();
+    }
+
+    private static final class ScheduledTaskState {
+        @SuppressWarnings("unused")
+        final long taskId;
+        private boolean cancelled;
+        private Future<?> searchFuture;
+        private ScheduledFuture<?> deliveryFuture;
+
+        ScheduledTaskState(long taskId) {
+            this.taskId = taskId;
+        }
+
+        synchronized boolean isActive() {
+            return !cancelled;
+        }
+
+        synchronized boolean setSearchFuture(Future<?> future) {
+            if (cancelled) {
+                return false;
+            }
+            this.searchFuture = future;
+            return true;
+        }
+
+        synchronized boolean setDeliveryFuture(ScheduledFuture<?> future) {
+            if (cancelled) {
+                return false;
+            }
+            this.deliveryFuture = future;
+            return true;
+        }
+
+        synchronized void cancel() {
+            cancelled = true;
+            if (searchFuture != null) {
+                searchFuture.cancel(false);
+            }
+            if (deliveryFuture != null) {
+                deliveryFuture.cancel(false);
+            }
+        }
     }
 }

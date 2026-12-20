@@ -2,7 +2,6 @@ import Game from '../game/Game';
 import Chat from './Chat';
 import GameControls from './GameControls';
 import type {
-  AiDifficulty,
   BoardState,
   GameMode,
   Message,
@@ -17,7 +16,6 @@ export interface InRoomPanelProps {
   currentRoom: string;
   playerRole: PlayerRole;
   gameMode: GameMode;
-  aiDifficulty: AiDifficulty | null;
   gameHistory: BoardState[];
   chatMessages: Message[];
   onResetBoard: () => void;
@@ -33,7 +31,6 @@ export default function InRoomPanel({
   currentRoom,
   playerRole,
   gameMode,
-  aiDifficulty,
   gameHistory,
   chatMessages,
   onResetBoard,
@@ -58,7 +55,6 @@ export default function InRoomPanel({
             playerRole={playerRole}
             currentRoom={currentRoom}
             isAiGame={isAiGame}
-            aiDifficulty={aiDifficulty}
             onPlayAgain={onResetBoard}
             onBackToLobby={onLeaveRoom}
           />

@@ -42,7 +42,13 @@ public class SocketService {
 
     public void moveMade(String room, String eventName, SocketIOClient senderClient, int i, int j) {
         log.info("Move made: {} {} in room {}", i, j, room);
-        
+
+        if (room == null || room.isBlank()) {
+            log.warn("Move made with missing room ID");
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
+            return;
+        }
+
         Object lock = roomService.getRoomLock(room);
         synchronized (lock) {
             // Validate room exists
@@ -106,7 +112,13 @@ public class SocketService {
 
     public void resetBoard(String room, String eventName, SocketIOClient senderClient) {
         log.info("Resetting board in room {}", room);
-        
+
+        if (room == null || room.isBlank()) {
+            log.warn("Reset board requested with missing room ID");
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
+            return;
+        }
+
         Object lock = roomService.getRoomLock(room);
         synchronized (lock) {
             // Validate room exists
@@ -138,6 +150,12 @@ public class SocketService {
 
     public void setAlmostWon(String room, SocketIOClient senderClient) {
         log.info("Setting almost won test state in room {}", room);
+
+        if (room == null || room.isBlank()) {
+            log.warn("Set almost won requested with missing room ID");
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
+            return;
+        }
 
         Object lock = roomService.getRoomLock(room);
         synchronized (lock) {

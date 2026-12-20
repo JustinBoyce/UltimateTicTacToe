@@ -14,6 +14,8 @@ import com.uttt.utttapi.room.GameResult;
 public final class UtttAiEngine {
 
     private static final int INF = 1_000_000;
+    private static final int MATE_THRESHOLD = UtttEvaluator.WIN_SCORE - 1_000;
+    private static final int MEDIUM_VARIETY_MARGIN = 35;
     private static final int TT_SIZE = 1 << 16; // 65,536 entries (~1.25 MB per search)
     private static final int TT_MASK = TT_SIZE - 1;
 
@@ -33,6 +35,18 @@ public final class UtttAiEngine {
     private static final long HARD_TIME_BUDGET_NANOS = 650_000_000L; // 650 ms
     private static final int HARD_MAX_DEPTH = 12;
 
+    private final long mediumTimeBudgetNanos;
+    private final long hardTimeBudgetNanos;
+
+    public UtttAiEngine() {
+        this(MEDIUM_TIME_BUDGET_NANOS, HARD_TIME_BUDGET_NANOS);
+    }
+
+    UtttAiEngine(long mediumTimeBudgetNanos, long hardTimeBudgetNanos) {
+        this.mediumTimeBudgetNanos = mediumTimeBudgetNanos;
+        this.hardTimeBudgetNanos = hardTimeBudgetNanos;
+    }
+
     public AiMove chooseMove(BoardState boardState, AiDifficulty difficulty) {
         return chooseMove(CompactBoard.fromBoardState(boardState), difficulty, ThreadLocalRandom.current());
     }
@@ -50,8 +64,8 @@ public final class UtttAiEngine {
         AiDifficulty effective = difficulty != null ? difficulty : AiDifficulty.MEDIUM;
         return switch (effective) {
             case EASY -> chooseEasyMove(board, moves, moveCount, rng);
-            case MEDIUM -> searchWithBudget(board, moves, moveCount, MEDIUM_MAX_DEPTH, MEDIUM_TIME_BUDGET_NANOS, true, rng);
-            case HARD -> searchWithBudget(board, moves, moveCount, HARD_MAX_DEPTH, HARD_TIME_BUDGET_NANOS, false, rng);
+            case MEDIUM -> searchWithBudget(board, moves, moveCount, MEDIUM_MAX_DEPTH, mediumTimeBudgetNanos, true, rng);
+            case HARD -> searchWithBudget(board, moves, moveCount, HARD_MAX_DEPTH, hardTimeBudgetNanos, false, rng);
         };
     }
 
@@ -74,7 +88,8 @@ public final class UtttAiEngine {
                 priority = 50;
             } else if (board.isSubBoardWin(b, s, !forX)) {
                 priority = 30;
-            } else if (s == 4) {
+            } else if (s == 0 || s == 2 || s == 6 || s == 8) {
+                // Prefer corners over square 4, which grants the opponent a free move under house rules
                 priority = 1;
             }
             if (priority > bestPriority || (priority == bestPriority && rng.nextBoolean())) {
@@ -128,8 +143,14 @@ public final class UtttAiEngine {
                 int m = rootMoves[i];
                 int b = CompactBoard.decodeBoard(m);
                 int s = CompactBoard.decodeSquare(m);
+                // When adding variety, keep the search lower bound below (iterBestScore - MEDIUM_VARIETY_MARGIN)
+                // so any move within the variety band gets an exact score, while clearly worse moves fail low
+                // with a guaranteed upper bound strictly below the variety threshold.
+                int searchAlpha = addVariety
+                        ? (iterBestScore == -INF ? -INF : Math.max(-INF, iterBestScore - MEDIUM_VARIETY_MARGIN - 1))
+                        : alpha;
                 int undo = board.applyMove(b, s);
-                int score = -negamax(board, depth - 1, -beta, -alpha, 1, ctx);
+                int score = -negamax(board, depth - 1, -beta, -searchAlpha, 1, ctx);
                 board.undoMove(b, s, undo);
 
                 if (ctx.aborted) {
@@ -172,9 +193,9 @@ public final class UtttAiEngine {
             }
         }
 
-        if (addVariety && haveCompletedDepth) {
+        if (addVariety && haveCompletedDepth && scores[0] < MATE_THRESHOLD) {
             int bestScore = scores[0];
-            int threshold = bestScore - 35;
+            int threshold = bestScore - MEDIUM_VARIETY_MARGIN;
             int candidateCount = 0;
             for (int i = 0; i < moveCount; i++) {
                 if (scores[i] >= threshold) {
@@ -225,7 +246,7 @@ public final class UtttAiEngine {
         if (ctx.ttUsed[ttIdx] && ctx.ttKey[ttIdx] == key) {
             ttBestMove = ctx.ttMove[ttIdx];
             if (ctx.ttDepth[ttIdx] >= depth) {
-                int ttScore = ctx.ttScore[ttIdx];
+                int ttScore = fromTtScore(ctx.ttScore[ttIdx], ply);
                 byte flag = ctx.ttFlag[ttIdx];
                 if (flag == TT_EXACT) {
                     return ttScore;
@@ -286,12 +307,32 @@ public final class UtttAiEngine {
 
         ctx.ttUsed[ttIdx] = true;
         ctx.ttKey[ttIdx] = key;
-        ctx.ttScore[ttIdx] = bestScore;
+        ctx.ttScore[ttIdx] = toTtScore(bestScore, ply);
         ctx.ttDepth[ttIdx] = (byte) depth;
         ctx.ttFlag[ttIdx] = flag;
         ctx.ttMove[ttIdx] = bestMove;
 
         return bestScore;
+    }
+
+    static int toTtScore(int score, int ply) {
+        if (score >= MATE_THRESHOLD) {
+            return score + ply;
+        }
+        if (score <= -MATE_THRESHOLD) {
+            return score - ply;
+        }
+        return score;
+    }
+
+    static int fromTtScore(int ttScore, int ply) {
+        if (ttScore >= MATE_THRESHOLD) {
+            return ttScore - ply;
+        }
+        if (ttScore <= -MATE_THRESHOLD) {
+            return ttScore + ply;
+        }
+        return ttScore;
     }
 
     private void orderMoves(CompactBoard board, int[] moves, int count, int ttBestMove) {

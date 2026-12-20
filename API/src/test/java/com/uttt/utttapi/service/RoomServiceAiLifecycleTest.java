@@ -281,4 +281,37 @@ class RoomServiceAiLifecycleTest {
         assertTrue(reconnectedMsgs.stream().anyMatch(m ->
                 m.getGameMode() == GameMode.AI && m.getAiDifficulty() == AiDifficulty.EASY && "X".equals(m.getAiRole())));
     }
+
+    @Test
+    void socketServiceRejectsNullAndBlankRoomIdsWithoutThrowing() {
+        SocketIOClient client = mockClient(null, null, null);
+        socketService.moveMade(null, "move_made", client, 0, 0);
+        socketService.moveMade("   ", "move_made", client, 0, 0);
+        socketService.resetBoard(null, "reset_board", client);
+        socketService.setAlmostWon("", client);
+        verify(client, org.mockito.Mockito.times(4)).sendEvent(eq("error"), any());
+    }
+
+    @Test
+    void aiMoveRollsBackInMemoryStateWhenPersistenceFails() throws Exception {
+        CountDownLatch saveAttempted = new CountDownLatch(1);
+        when(persistenceService.saveRoom(any(Room.class))).thenAnswer(inv -> {
+            saveAttempted.countDown();
+            throw new RuntimeException("Simulated DB failure");
+        });
+
+        List<StateMessage> states = new CopyOnWriteArrayList<>();
+        SocketIOClient human = mockClient(states, null, null);
+
+        Room room = roomService.createAiRoom(human, AiDifficulty.EASY, "O");
+        assertTrue(saveAttempted.await(3, TimeUnit.SECONDS), "AI move did not attempt persistence");
+        // Give rollback a brief moment to complete
+        Thread.sleep(100);
+
+        assertEquals(1, room.getGame().getState().getHistory().size(),
+                "In-memory history must be rolled back when saveRoom fails");
+        assertEquals(RoomStatus.IN_PROGRESS, room.getStatus());
+        assertNull(room.getGameResult());
+        assertEquals(1, states.size(), "Must not broadcast state_update when saveRoom fails");
+    }
 }

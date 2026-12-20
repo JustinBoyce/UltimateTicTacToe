@@ -34,7 +34,6 @@ function App() {
           currentRoom={session.currentRoom}
           playerRole={session.playerRole}
           gameMode={session.gameMode}
-          aiDifficulty={session.aiDifficulty}
           gameHistory={session.gameHistory}
           chatMessages={session.chatMessages}
           onResetBoard={session.resetBoard}

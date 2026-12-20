@@ -116,8 +116,9 @@ public class SocketListener {
                         "Valid AI difficulty is required (EASY, MEDIUM, or HARD)"));
                 return;
             }
-            String preferredRole = data.getPreferredRole();
-            if (preferredRole != null && !preferredRole.isBlank()
+            String rawPreferredRole = data.getPreferredRole();
+            String preferredRole = rawPreferredRole != null ? rawPreferredRole.trim() : null;
+            if (preferredRole != null && !preferredRole.isEmpty()
                     && !"X".equalsIgnoreCase(preferredRole)
                     && !"O".equalsIgnoreCase(preferredRole)
                     && !"RANDOM".equalsIgnoreCase(preferredRole)) {

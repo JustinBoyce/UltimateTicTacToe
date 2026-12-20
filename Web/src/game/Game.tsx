@@ -1,6 +1,6 @@
-import { useState, useMemo, useEffect } from 'react';
+import { useState, useMemo, useEffect, useRef } from 'react';
 import getSocket from '../service/socket';
-import { AiDifficulty, BoardState, PlayerRole, MoveMadePayload } from '../types';
+import { BoardState, PlayerRole, MoveMadePayload } from '../types';
 import GameInfo from './GameInfo';
 import GameBoard from './GameBoard';
 import PostGameActions from './PostGameActions';
@@ -15,7 +15,6 @@ interface GameProps {
   playerRole: PlayerRole;
   currentRoom: string;
   isAiGame?: boolean;
-  aiDifficulty?: AiDifficulty | null;
   onPlayAgain: () => void;
   onBackToLobby: () => void;
 }
@@ -40,12 +39,18 @@ export default function Game({
     const socket = getSocket();
     // Track the step number the user has manually navigated to
     const [userStepNumber, setUserStepNumber] = useState<number | null>(null);
+    const prevHistoryLengthRef = useRef<number>(history.length);
 
     useEffect(() => {
-        if (history.length <= 1) {
+        if (history.length <= 1 || history.length < prevHistoryLengthRef.current) {
             setUserStepNumber(null);
         }
+        prevHistoryLengthRef.current = history.length;
     }, [history.length]);
+
+    useEffect(() => {
+        setUserStepNumber(null);
+    }, [currentRoom]);
 
     const effectiveStepNumber = useMemo(() => {
         return calculateEffectiveStepNumber(history.length, userStepNumber);
@@ -114,7 +119,10 @@ export default function Game({
             />
             {terminalAtEnd && atLatestStep && (
                 <PostGameActions
-                    onPlayAgain={onPlayAgain}
+                    onPlayAgain={() => {
+                        setUserStepNumber(null);
+                        onPlayAgain();
+                    }}
                     onBackToLobby={onBackToLobby}
                 />
             )}
