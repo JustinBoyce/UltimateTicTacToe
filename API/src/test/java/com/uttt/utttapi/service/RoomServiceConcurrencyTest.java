@@ -288,9 +288,21 @@ class RoomServiceConcurrencyTest {
         assertSame(roomService.getRoomLock(upper), roomService.getRoomLock(lower));
 
         assertNotNull(roomService.joinRoom(lower, p2));
+        List<StateMessage> p1States = new ArrayList<>();
+        doAnswer(inv -> {
+            if ("state_update".equals(inv.getArgument(0)) && inv.getArgument(1) instanceof StateMessage sm) {
+                p1States.add(sm);
+            }
+            return null;
+        }).when(p1).sendEvent(anyString(), any());
+
         socketService.moveMade(lower, "move_made", p1, 0, 0);
 
         assertEquals(2, room.getGame().getState().getHistory().size());
+        assertEquals(1, p1States.size());
+        assertEquals(2, p1States.get(0).getState().getV());
+        assertEquals(1, p1States.get(0).getState().getMoves().size());
+        assertNull(p1States.get(0).getState().getHistory());
         verify(p1, times(2)).sendEvent(eq("state_update"), any(StateMessage.class));
         verify(p2, times(2)).sendEvent(eq("state_update"), any(StateMessage.class));
     }

@@ -1,12 +1,12 @@
 import { performance } from 'node:perf_hooks';
 import { MetricsCollector } from '../stats.mjs';
-import { getLatestBoard, isGameTerminal, pickNextMove } from '../gameDriver.mjs';
+import { getHistoryLength, getLatestBoard, isGameTerminal, pickNextMove } from '../gameDriver.mjs';
 import { UtttSocketClient, safeLeaveAndDisconnect } from '../socketClient.mjs';
 
 /**
- * Measures latency and wire-payload scaling as state.history grows over a long game.
- * Because the backend persists and broadcasts the full state.history array on every move,
- * comparing early vs mid vs late move RTT detects JSONB serialization/DB write degradation.
+ * Measures latency and wire-payload scaling over a long game as moves accumulate.
+ * Comparing early vs mid vs late move RTT and payload bytes detects serialization,
+ * wire-payload, or DB write degradation.
  */
 export async function runDeepGameScenario(config) {
   const startedAt = performance.now();
@@ -65,7 +65,7 @@ export async function runDeepGameScenario(config) {
 
       const mover = board.xIsNext ? playerX : playerO;
       const opponent = board.xIsNext ? playerO : playerX;
-      const expectedLen = currentState.history.length + 1;
+      const expectedLen = getHistoryLength(currentState) + 1;
 
       const sentAt = mover.emit('move_made', {
         type: 'CLIENT',
@@ -76,10 +76,10 @@ export async function runDeepGameScenario(config) {
 
       const [moverEvt, oppEvt] = await Promise.all([
         mover.waitFor('state_update', {
-          predicate: (d) => d?.state?.history?.length === expectedLen,
+          predicate: (d) => getHistoryLength(d?.state) === expectedLen,
         }),
         opponent.waitFor('state_update', {
-          predicate: (d) => d?.state?.history?.length === expectedLen,
+          predicate: (d) => getHistoryLength(d?.state) === expectedLen,
         }),
       ]);
 

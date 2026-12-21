@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { MetricsCollector } from '../stats.mjs';
-import { getLatestBoard, isGameTerminal, pickNextMove } from '../gameDriver.mjs';
+import { getHistoryLength, getLatestBoard, isGameTerminal, pickNextMove } from '../gameDriver.mjs';
 import { UtttSocketClient, safeLeaveAndDisconnect } from '../socketClient.mjs';
 
 async function sleep(ms) {
@@ -73,7 +73,7 @@ async function runSinglePvpRoom(roomIdx, config, collector) {
       const move = pickNextMove(latestBoard, { seed: roomIdx * 31 + moveNum * 7 });
       if (!move) break;
 
-      const expectedHistoryLen = currentState.history.length + 1;
+      const expectedHistoryLen = getHistoryLength(currentState) + 1;
       const mover = latestBoard.xIsNext ? playerX : playerO;
       const opponent = latestBoard.xIsNext ? playerO : playerX;
 
@@ -86,10 +86,10 @@ async function runSinglePvpRoom(roomIdx, config, collector) {
 
       const [moverStateEvt, oppStateEvt] = await Promise.all([
         mover.waitFor('state_update', {
-          predicate: (d) => d?.state?.history?.length === expectedHistoryLen,
+          predicate: (d) => getHistoryLength(d?.state) === expectedHistoryLen,
         }),
         opponent.waitFor('state_update', {
-          predicate: (d) => d?.state?.history?.length === expectedHistoryLen,
+          predicate: (d) => getHistoryLength(d?.state) === expectedHistoryLen,
         }),
       ]);
 
@@ -126,8 +126,8 @@ async function runSinglePvpRoom(roomIdx, config, collector) {
       message: 'perf reset',
     });
     const [resetX, resetO] = await Promise.all([
-      playerX.waitFor('state_update', { predicate: (d) => d?.state?.history?.length === 1 }),
-      playerO.waitFor('state_update', { predicate: (d) => d?.state?.history?.length === 1 }),
+      playerX.waitFor('state_update', { predicate: (d) => getHistoryLength(d?.state) === 1 }),
+      playerO.waitFor('state_update', { predicate: (d) => getHistoryLength(d?.state) === 1 }),
     ]);
     collector.record('reset_board_ms', Math.max(resetX.receivedAt, resetO.receivedAt) - resetSentAt);
 

@@ -48,35 +48,38 @@ public class SocketListener {
 
     private DataListener<Message> onChatReceived() {
         return (senderClient, data, ackSender) -> {
-            log.info(data.toString());
+            log.debug("send_message received for room {}", data != null ? data.getRoom() : null);
             socketService.sendMessage(RoomIdGenerator.normalize(data.getRoom()), "get_message", senderClient, data.getMessage());
         };
     }
 
     private DataListener<MoveMade> onMoveMade() {
         return (senderClient, data, ackSender) -> {
-            log.info(data.toString());
+            log.debug("move_made received: room={}, i={}, j={}",
+                    data != null ? data.getRoom() : null,
+                    data != null ? data.getI() : null,
+                    data != null ? data.getJ() : null);
             socketService.moveMade(RoomIdGenerator.normalize(data.getRoom()), "move_made", senderClient, data.getI(), data.getJ());
         };
     }
 
     private DataListener<Message> onResetBoard() {
         return (senderClient, data, ackSender) -> {
-            log.info("Reset board requested: " + data.toString());
+            log.debug("reset_board received for room {}", data != null ? data.getRoom() : null);
             socketService.resetBoard(RoomIdGenerator.normalize(data.getRoom()), "reset_board", senderClient);
         };
     }
 
     private DataListener<Message> onSetAlmostWon() {
         return (senderClient, data, ackSender) -> {
-            log.info("Set almost won requested: " + data.toString());
+            log.debug("set_almost_won received for room {}", data != null ? data.getRoom() : null);
             socketService.setAlmostWon(RoomIdGenerator.normalize(data.getRoom()), senderClient);
         };
     }
 
     private DataListener<Message> onLeaveRoom() {
         return (senderClient, data, ackSender) -> {
-            log.info("leave_room: {}", data);
+            log.debug("leave_room received for room {}", data != null ? data.getRoom() : null);
             roomService.leaveRoom(senderClient);
         };
     }

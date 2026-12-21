@@ -5,7 +5,6 @@ import org.springframework.stereotype.Service;
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
 import com.uttt.utttapi.game.UltimateTicTacToe;
-import com.uttt.utttapi.game.state.State;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
 import com.uttt.utttapi.messages.serverMessages.StateMessage;
@@ -29,20 +28,21 @@ public class SocketService {
     }
 
     public void sendMessage(String room, String eventName, SocketIOClient senderClient, String message) {
+        int recipients = 0;
         for (SocketIOClient client : senderClient.getNamespace().getRoomOperations(room).getClients()) {
-            log.info("client rooms: " + client.getAllRooms());
-            log.info("client sessionId: " + client.getSessionId());
-            log.info("message: " + message);
             if (!client.getSessionId().equals(senderClient.getSessionId())) {
                 client.sendEvent(eventName,
-                new Message(MessageType.SERVER, message));
+                        new Message(MessageType.SERVER, message));
+                recipients++;
             }
         }
+        log.debug("Relayed chat event {} in room {} from session {} to {} recipient(s)",
+                eventName, room, senderClient.getSessionId(), recipients);
     }
 
     public void moveMade(String room, String eventName, SocketIOClient senderClient, int i, int j) {
         String roomId = RoomIdGenerator.normalize(room);
-        log.info("Move made: {} {} in room {}", i, j, roomId);
+        log.debug("Move received: square={}, board={} in room {}", i, j, roomId);
 
         if (roomId == null || roomId.isEmpty()) {
             log.warn("Move made with missing room ID");
@@ -90,14 +90,12 @@ public class SocketService {
             }
 
             // Call game logic
-            State returnState = game.makeMove(i, j);
-            if (returnState == null) {
+            if (!game.applyMove(i, j)) {
                 log.warn("Invalid move: {} {} in room {}", i, j, roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Invalid move"));
                 return;
             }
 
-            log.info("Move successful. New state: {}", returnState.toString());
             try {
                 roomService.saveRoom(roomObj);
             } catch (Exception ex) {
@@ -110,9 +108,13 @@ public class SocketService {
                 return;
             }
 
-            // Send updates to every client in the room
+            log.info("Move applied in room {}: player={}, square={}, board={}, moveCount={}, nextBoard={}, xIsNext={}",
+                    roomId, playerRole, i, j, game.getMoveCount(), game.getAvailableBoard(), game.isXNext());
+
+            // Send compact state update to every client in the room
+            StateMessage stateMessage = StateMessage.fromGame(game);
             for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
-                client.sendEvent("state_update", new StateMessage(returnState));
+                client.sendEvent("state_update", stateMessage);
             }
 
             roomService.maybeScheduleAiTurn(roomObj);
@@ -146,12 +148,14 @@ public class SocketService {
             }
 
             roomService.resetGameState(roomObj);
-            State initialState = roomObj.getGame().getState();
-            log.info("Board reset. Initial state: {}", initialState.toString());
+            UltimateTicTacToe game = roomObj.getGame();
+            log.info("Board reset in room {}: moveCount={}, nextBoard={}, xIsNext={}",
+                    roomId, game.getMoveCount(), game.getAvailableBoard(), game.isXNext());
 
-            // Send updates to every client in the room
+            // Send compact state update to every client in the room
+            StateMessage stateMessage = StateMessage.fromGame(game);
             for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
-                client.sendEvent("state_update", new StateMessage(initialState));
+                client.sendEvent("state_update", stateMessage);
             }
 
             roomService.maybeScheduleAiTurn(roomObj);
@@ -197,11 +201,13 @@ public class SocketService {
             }
 
             roomService.cancelPendingAiMove(roomId);
-            State nearWinState = game.setAlmostWonTestState();
+            game.applyAlmostWonTestState();
             roomService.saveRoom(roomObj);
+            log.info("Applied almost-won test state in room {}", roomId);
 
+            StateMessage stateMessage = StateMessage.fromGame(game);
             for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
-                client.sendEvent("state_update", new StateMessage(nearWinState));
+                client.sendEvent("state_update", stateMessage);
             }
 
             roomService.maybeScheduleAiTurn(roomObj);

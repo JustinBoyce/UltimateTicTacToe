@@ -26,7 +26,6 @@ import com.uttt.utttapi.game.GameOutcomeResolver;
 import com.uttt.utttapi.game.UltimateTicTacToe;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.ai.AiMove;
-import com.uttt.utttapi.game.state.State;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
 import com.uttt.utttapi.messages.serverMessages.RoomClosedMessage;
@@ -219,7 +218,7 @@ public class RoomService {
                     "AI room created", roomId, humanRole, RoomStatus.IN_PROGRESS, room));
             client.sendEvent("game_started", roomMessage(
                     "Game started vs Computer", roomId, humanRole, RoomStatus.IN_PROGRESS, room));
-            client.sendEvent("state_update", new StateMessage(room.getGame().getState()));
+            client.sendEvent("state_update", StateMessage.fromGame(room.getGame()));
 
             log.info("AI room {} created by {} (human={}, ai={}, difficulty={})",
                     roomId, sessionId, humanRole, aiRole, difficulty);
@@ -270,8 +269,7 @@ public class RoomService {
                 return;
             }
 
-            State updatedState = game.makeMove(move.squareIndex(), move.boardIndex());
-            if (updatedState == null) {
+            if (!game.applyMove(move.squareIndex(), move.boardIndex())) {
                 log.error("AI produced invalid move {} for room {}", move, roomId);
                 return;
             }
@@ -287,11 +285,13 @@ public class RoomService {
                 return;
             }
 
+            StateMessage stateMessage = StateMessage.fromGame(game);
             for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
-                client.sendEvent("state_update", new StateMessage(updatedState));
+                client.sendEvent("state_update", stateMessage);
             }
-            log.info("AI ({}) played square={}, board={} in room {}",
-                    room.getAiDifficulty(), move.squareIndex(), move.boardIndex(), roomId);
+            log.info("AI ({}) played square={}, board={}, moveCount={}, nextBoard={}, xIsNext={} in room {}",
+                    room.getAiDifficulty(), move.squareIndex(), move.boardIndex(),
+                    game.getMoveCount(), game.getAvailableBoard(), game.isXNext(), roomId);
         }
     }
 
@@ -367,12 +367,12 @@ public class RoomService {
 
             client.joinRoom(normalizedRoomId);
 
-            State initialState = room.getGame().getState();
+            StateMessage initialStateMessage = StateMessage.fromGame(room.getGame());
             for (SocketIOClient roomClient : server.getRoomOperations(normalizedRoomId).getClients()) {
                 String role = room.getPlayerRole(roomClient);
                 roomClient.sendEvent("game_started", roomMessage(
                         "Game started", normalizedRoomId, role, RoomStatus.IN_PROGRESS, room));
-                roomClient.sendEvent("state_update", new StateMessage(initialState));
+                roomClient.sendEvent("state_update", initialStateMessage);
             }
             log.info("Player {} joined room {} as O", sessionId, normalizedRoomId);
             return room;
@@ -812,7 +812,7 @@ public class RoomService {
         room.updateActivity();
         persistRoomSafely(room, "reconnect");
 
-        State currentState = room.getGame().getState();
+        StateMessage currentStateMessage = StateMessage.fromGame(room.getGame());
         for (SocketIOClient roomClient : server.getRoomOperations(roomId).getClients()) {
             String role = room.getPlayerRole(roomClient);
             roomClient.sendEvent("player_reconnected", roomMessage(
@@ -821,7 +821,7 @@ public class RoomService {
                     role,
                     RoomStatus.IN_PROGRESS,
                     room));
-            roomClient.sendEvent("state_update", new StateMessage(currentState));
+            roomClient.sendEvent("state_update", currentStateMessage);
         }
         log.info("Player {} reconnected to room {}", sessionId, roomId);
         maybeScheduleAiTurn(room);

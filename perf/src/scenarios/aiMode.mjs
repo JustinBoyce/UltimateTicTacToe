@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { MetricsCollector } from '../stats.mjs';
-import { getLatestBoard, isGameTerminal, pickNextMove } from '../gameDriver.mjs';
+import { getHistoryLength, getLatestBoard, isGameTerminal, pickNextMove } from '../gameDriver.mjs';
 import { UtttSocketClient, safeLeaveAndDisconnect } from '../socketClient.mjs';
 
 async function probeAiSupport(config) {
@@ -77,7 +77,7 @@ async function runSingleAiRoom(difficulty, roomIdx, config, collector) {
       const move = pickNextMove(board, { seed: roomIdx * 19 + turn * 5 });
       if (!move) break;
 
-      const expectedAfterHuman = currentState.history.length + 1;
+      const expectedAfterHuman = getHistoryLength(currentState) + 1;
       const moveSentAt = client.emit('move_made', {
         type: 'CLIENT',
         room: roomId,
@@ -86,7 +86,7 @@ async function runSingleAiRoom(difficulty, roomIdx, config, collector) {
       });
 
       const humanStateEvt = await client.waitFor('state_update', {
-        predicate: (d) => d?.state?.history?.length === expectedAfterHuman,
+        predicate: (d) => getHistoryLength(d?.state) === expectedAfterHuman,
       });
       collector.record('ai_human_move_ms', humanStateEvt.receivedAt - moveSentAt);
       currentState = humanStateEvt.data.state;
@@ -96,7 +96,7 @@ async function runSingleAiRoom(difficulty, roomIdx, config, collector) {
 
       // Measure AI think + minimum 400ms UX delay + DB save + broadcast
       const aiStateEvt = await client.waitFor('state_update', {
-        predicate: (d) => d?.state?.history?.length === expectedAfterHuman + 1,
+        predicate: (d) => getHistoryLength(d?.state) === expectedAfterHuman + 1,
       });
       collector.record(`ai_response_${diffKey}_ms`, aiStateEvt.receivedAt - humanStateEvt.receivedAt);
       collector.record('ai_response_all_ms', aiStateEvt.receivedAt - humanStateEvt.receivedAt);

@@ -189,6 +189,12 @@ class RoomServiceAiLifecycleTest {
 
         assertTrue(latch.await(3, TimeUnit.SECONDS), "Timed out waiting for AI move");
         assertEquals(3, room.getGame().getState().getHistory().size());
+        assertEquals(3, states.size());
+        assertEquals(2, states.get(0).getState().getV());
+        assertEquals(0, states.get(0).getState().getMoves().size());
+        assertNull(states.get(0).getState().getHistory());
+        assertEquals(2, states.get(2).getState().getMoves().size());
+        assertNull(states.get(2).getState().getHistory());
         assertTrue(room.getGame().getState().getHistory().getLast().getXIsNext(),
                 "Turn should return to X after AI (O) responds");
         assertTrue(roomMsgs.stream().anyMatch(m -> m.getGameMode() == GameMode.AI && m.getAiDifficulty() == AiDifficulty.EASY));

@@ -1,6 +1,6 @@
 import { performance } from 'node:perf_hooks';
 import { MetricsCollector } from '../stats.mjs';
-import { getLatestBoard, pickNextMove } from '../gameDriver.mjs';
+import { getHistoryLength, getLatestBoard, pickNextMove } from '../gameDriver.mjs';
 import { UtttSocketClient, safeLeaveAndDisconnect } from '../socketClient.mjs';
 
 async function runSingleReconnectRoom(roomIdx, config, collector) {
@@ -50,17 +50,17 @@ async function runSingleReconnectRoom(roomIdx, config, collector) {
       const move = pickNextMove(board, { seed: roomIdx * 13 + step });
       const mover = board.xIsNext ? playerX : playerO;
       const other = board.xIsNext ? playerO : playerX;
-      const expectedLen = currentState.history.length + 1;
+      const expectedLen = getHistoryLength(currentState) + 1;
 
       mover.emit('move_made', { type: 'CLIENT', room: roomId, i: move.i, j: move.j });
       const [s1] = await Promise.all([
-        mover.waitFor('state_update', { predicate: (d) => d?.state?.history?.length === expectedLen }),
-        other.waitFor('state_update', { predicate: (d) => d?.state?.history?.length === expectedLen }),
+        mover.waitFor('state_update', { predicate: (d) => getHistoryLength(d?.state) === expectedLen }),
+        other.waitFor('state_update', { predicate: (d) => getHistoryLength(d?.state) === expectedLen }),
       ]);
       currentState = s1.data.state;
     }
 
-    const expectedRestoredLen = currentState.history.length;
+    const expectedRestoredLen = getHistoryLength(currentState);
 
     // Abruptly disconnect Player O and measure server disconnect detection latency on X
     const disconnectAt = performance.now();
@@ -101,7 +101,7 @@ async function runSingleReconnectRoom(roomIdx, config, collector) {
     );
     collector.record('reconnect_ms', reconnCompleteAt - reconnSentAt);
 
-    const restoredLen = stateAfterO.data?.state?.history?.length ?? 0;
+    const restoredLen = getHistoryLength(stateAfterO.data?.state);
     if (restoredLen !== expectedRestoredLen) {
       throw new Error(
         `History length mismatch after reconnect: expected ${expectedRestoredLen}, got ${restoredLen}`
@@ -121,10 +121,10 @@ async function runSingleReconnectRoom(roomIdx, config, collector) {
     });
     const [postState] = await Promise.all([
       postMover.waitFor('state_update', {
-        predicate: (d) => d?.state?.history?.length === expectedRestoredLen + 1,
+        predicate: (d) => getHistoryLength(d?.state) === expectedRestoredLen + 1,
       }),
       postOther.waitFor('state_update', {
-        predicate: (d) => d?.state?.history?.length === expectedRestoredLen + 1,
+        predicate: (d) => getHistoryLength(d?.state) === expectedRestoredLen + 1,
       }),
     ]);
     collector.record('post_reconnect_move_ms', postState.receivedAt - postMoveSentAt);

@@ -3,6 +3,10 @@ import {
   loadRoomSession,
   clearRoomSession,
 } from '../../utils/roomSession';
+import {
+  materializeStateHistory,
+  type ReplayCache,
+} from '../../game/stateReplay';
 import type {
   RoomMessage,
   StateMessage,
@@ -55,6 +59,8 @@ export function registerGameSessionSocketListeners(
     setStatusMessage,
   } = setters;
 
+  let replayCache: ReplayCache | null = null;
+
   const applyRoomModeMeta = (data: RoomMessage) => {
     const mode = data.gameMode ?? 'PVP';
     setGameMode(mode);
@@ -104,6 +110,7 @@ export function registerGameSessionSocketListeners(
   });
 
   socket.on('player_joined', (data: RoomMessage) => {
+    replayCache = null;
     const room = data.room || null;
     const role = data.playerRole || null;
     const aiMeta = applyRoomModeMeta(data);
@@ -168,19 +175,23 @@ export function registerGameSessionSocketListeners(
   });
 
   socket.on('room_timeout', (data: RoomMessage) => {
+    replayCache = null;
     setRoomStatus(data.roomStatus);
     setStatusMessage('Opponent did not reconnect. Room closed.');
     resetLobbyState();
   });
 
   socket.on('room_closed', (data: RoomClosedMessage) => {
+    replayCache = null;
     setStatusMessage(data.message);
     resetLobbyState();
   });
 
   socket.on('state_update', (data: StateMessage) => {
-    if (data.state && data.state.history) {
-      setGameHistory(data.state.history);
+    const resolved = materializeStateHistory(data?.state, replayCache);
+    if (resolved) {
+      replayCache = resolved.cache;
+      setGameHistory(resolved.history);
     }
   });
 
@@ -220,6 +231,7 @@ export function registerGameSessionSocketListeners(
       msg.includes('not in a room')
     ) {
       clearRoomSession();
+      replayCache = null;
       setWasInRoom(null);
       wasInRoomRef.current = null;
       resetLobbyState();

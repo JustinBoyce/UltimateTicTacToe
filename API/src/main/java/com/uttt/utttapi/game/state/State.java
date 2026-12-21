@@ -9,5 +9,10 @@ import lombok.Setter;
 @Setter
 public class State {
     private List<BoardState> history;
-    
+
+    @Override
+    public String toString() {
+        int size = history == null ? 0 : history.size();
+        return "State(historySize=" + size + ")";
+    }
 }

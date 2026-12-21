@@ -55,10 +55,15 @@ interface MoveMade {
 }
 ```
 
-### State
+### State (Compact v2 Wire Format)
 ```typescript
+type MoveTuple = [squareIndex: number, boardIndex: number];
+
 interface State {
-  history: BoardState[];
+  v?: 2;                  // Compact move-log wire format (current)
+  initial?: BoardState;   // Present only for non-standard initial states (e.g. set_almost_won)
+  moves?: MoveTuple[];    // Ordered [i, j] moves from initial state (replayed client-side)
+  history?: BoardState[]; // Legacy v1 fallback (only for non-compact legacy rows)
 }
 
 interface BoardState {
@@ -71,7 +76,7 @@ interface BoardState {
 
 ### StateMessage
 ```typescript
-interface StateMessage extends Message {
+interface StateMessage {
   state: State;
 }
 ```
@@ -365,13 +370,14 @@ Emitted to both players when the second player joins and the game begins.
 ### `state_update`
 Emitted whenever the game state changes (move made, board reset, reconnection).
 
-**Payload:** StateMessage
+**Payload:** StateMessage (compact v2 move-log; null envelope fields omitted)
 ```typescript
 {
-  type: "SERVER",
-  message: string,
-  room: string,
-  state: State  // Current game state
+  state: {
+    v: 2,
+    initial?: BoardState,            // Omitted for standard initial board
+    moves: [number, number][]        // Ordered [squareIndex, boardIndex] pairs
+  }
 }
 ```
 
@@ -552,7 +558,9 @@ socket.emit('move_made', {
 
 // Listen for state update
 socket.on('state_update', (data) => {
-  const currentBoard = data.state.history[data.state.history.length - 1];
+  // Replay data.state.moves from data.state.initial (or empty initial board) to build BoardState[] history
+  const history = materializeStateHistory(data.state);
+  const currentBoard = history[history.length - 1];
   console.log('Current turn:', currentBoard.xIsNext ? 'X' : 'O');
   console.log('Available board:', currentBoard.availableBoard);
   // Update UI
@@ -637,7 +645,7 @@ socket.on('error', (data) => {
 
 3. **Reconnection Window:** 60 seconds from disconnection. After timeout, the room is closed.
 
-4. **Game State:** Always use the last element of `state.history` for the current board state.
+4. **Game State:** `state_update` sends the compact v2 move log (`{ v: 2, initial?, moves: [[squareIndex, boardIndex], ...] }`). Clients deterministically replay `moves` from `initial` (or the standard empty board) to reconstruct full `BoardState[]` history and derive the current board from the last entry.
 
 5. **Turn Management:** Check `boardState.xIsNext` to determine whose turn it is. Only allow moves when it's the player's turn.
 

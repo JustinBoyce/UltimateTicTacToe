@@ -37,4 +37,14 @@ public class PersistedGameState {
     public static PersistedGameState legacy(List<BoardState> history) {
         return new PersistedGameState(null, null, null, history);
     }
+
+    @Override
+    public String toString() {
+        int moveCount = moves == null ? 0 : moves.size();
+        int legacyHistorySize = history == null ? 0 : history.size();
+        return "PersistedGameState(v=" + v
+                + ", moves=" + moveCount
+                + ", hasInitial=" + (initial != null)
+                + ", legacyHistorySize=" + legacyHistorySize + ")";
+    }
 }

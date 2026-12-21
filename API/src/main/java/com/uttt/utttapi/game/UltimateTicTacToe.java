@@ -141,7 +141,7 @@ public class UltimateTicTacToe {
         return materialized;
     }
 
-    public State setAlmostWonTestState() {
+    public void applyAlmostWonTestState() {
         BoardState presetState = new BoardState();
         presetState.setSquares(buildAlmostWonSquares());
         presetState.setBigSquares(new ArrayList<>(Arrays.asList(null, null, null, "X", null, "O", "X", null, "O")));
@@ -156,13 +156,20 @@ public class UltimateTicTacToe {
         this.undoTokens.clear();
         this.legacyHistory = null;
         this.cachedState = null;
+    }
+
+    public State setAlmostWonTestState() {
+        applyAlmostWonTestState();
         return getState();
     }
 
-    // Index: left -> right, top -> bottom
-    public State makeMove(int squareIndex, int boardIndex) {
+    /**
+     * Applies a legal move in O(1) time without materializing {@link State} history unless it has
+     * already been materialized.
+     */
+    public boolean applyMove(int squareIndex, int boardIndex) {
         if (!this.currentBoard.isLegalMove(boardIndex, squareIndex)) {
-            return null;
+            return false;
         }
 
         int undoToken = this.currentBoard.applyMove(boardIndex, squareIndex);
@@ -179,6 +186,14 @@ public class UltimateTicTacToe {
             this.cachedState.getHistory().add(this.currentBoard.toBoardState());
         }
 
+        return true;
+    }
+
+    // Index: left -> right, top -> bottom
+    public State makeMove(int squareIndex, int boardIndex) {
+        if (!applyMove(squareIndex, boardIndex)) {
+            return null;
+        }
         return getState();
     }
 
@@ -204,6 +219,14 @@ public class UltimateTicTacToe {
 
     public boolean isXNext() {
         return this.currentBoard.xIsNext();
+    }
+
+    public int getAvailableBoard() {
+        return this.currentBoard.availableBoard();
+    }
+
+    public int getMoveCount() {
+        return this.legacyHistory != null ? Math.max(0, this.legacyHistory.size() - 1) : this.moves.size();
     }
 
     public int getHistorySize() {

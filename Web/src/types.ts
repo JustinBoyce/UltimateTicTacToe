@@ -16,8 +16,13 @@ export interface BoardState {
   xIsNext: boolean;
 }
 
+export type MoveTuple = [squareIndex: number, boardIndex: number];
+
 export interface State {
-  history: BoardState[];
+  v?: number;
+  initial?: BoardState | null;
+  moves?: MoveTuple[];
+  history?: BoardState[];
 }
 
 export interface Message {

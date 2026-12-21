@@ -1,3 +1,5 @@
+const FREE_BOARD = 4;
+
 const WIN_LINES = [
   [0, 1, 2],
   [3, 4, 5],
@@ -8,6 +10,66 @@ const WIN_LINES = [
   [0, 4, 8],
   [2, 4, 6],
 ];
+
+export function createInitialBoardState() {
+  return {
+    squares: Array.from({ length: 9 }, () => Array(9).fill(null)),
+    bigSquares: Array(9).fill(null),
+    availableBoard: FREE_BOARD,
+    xIsNext: true,
+  };
+}
+
+function hasSubBoardWin(board, mark) {
+  for (const [a, b, c] of WIN_LINES) {
+    if (board[a] === mark && board[b] === mark && board[c] === mark) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function isSubBoardFull(board) {
+  for (let i = 0; i < 9; i += 1) {
+    if (board[i] !== 'X' && board[i] !== 'O') {
+      return false;
+    }
+  }
+  return true;
+}
+
+export function applyMoveToBoard(prev, squareIndex, boardIndex) {
+  if (boardIndex < 0 || boardIndex > 8 || squareIndex < 0 || squareIndex > 8) {
+    throw new Error(`Invalid move indices: square=${squareIndex}, board=${boardIndex}`);
+  }
+
+  const mark = prev.xIsNext ? 'X' : 'O';
+  const nextSquares = prev.squares.slice();
+  const nextSub = prev.squares[boardIndex].slice();
+  nextSub[squareIndex] = mark;
+  nextSquares[boardIndex] = nextSub;
+
+  const nextBigSquares = prev.bigSquares.slice();
+  let nextAvail = squareIndex;
+
+  if (hasSubBoardWin(nextSub, mark)) {
+    nextBigSquares[boardIndex] = mark;
+    nextAvail = FREE_BOARD;
+  } else if (isSubBoardFull(nextSub)) {
+    nextBigSquares[boardIndex] = '/';
+  }
+
+  if (nextBigSquares[squareIndex] !== null && nextBigSquares[squareIndex] !== undefined) {
+    nextAvail = FREE_BOARD;
+  }
+
+  return {
+    squares: nextSquares,
+    bigSquares: nextBigSquares,
+    availableBoard: nextAvail,
+    xIsNext: !prev.xIsNext,
+  };
+}
 
 export function calculateWinner(squares) {
   for (const player of ['X', 'O']) {
@@ -27,11 +89,42 @@ export function isGameTerminal(boardState) {
   return boardState.bigSquares.every((cell) => cell !== null && cell !== undefined);
 }
 
+export function getHistoryLength(state) {
+  if (!state) return 0;
+  if (state.v === 2 || Array.isArray(state.moves)) {
+    return (Array.isArray(state.moves) ? state.moves.length : 0) + 1;
+  }
+  if (Array.isArray(state.history)) {
+    return state.history.length;
+  }
+  return 0;
+}
+
+export function materializeHistory(state) {
+  if (!state) return [];
+  if (state.v === 2 || Array.isArray(state.moves)) {
+    const moves = Array.isArray(state.moves) ? state.moves : [];
+    const startBoard = state.initial ?? createInitialBoardState();
+    const history = [startBoard];
+    let curr = startBoard;
+    for (const [squareIndex, boardIndex] of moves) {
+      curr = applyMoveToBoard(curr, squareIndex, boardIndex);
+      history.push(curr);
+    }
+    return history;
+  }
+  if (Array.isArray(state.history)) {
+    return state.history;
+  }
+  return [];
+}
+
 export function getLatestBoard(state) {
-  if (!state || !Array.isArray(state.history) || state.history.length === 0) {
+  const history = materializeHistory(state);
+  if (history.length === 0) {
     return null;
   }
-  return state.history[state.history.length - 1];
+  return history[history.length - 1];
 }
 
 /**
