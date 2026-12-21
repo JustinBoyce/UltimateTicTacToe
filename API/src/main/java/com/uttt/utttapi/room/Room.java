@@ -13,6 +13,7 @@ import lombok.Data;
 @Data
 public class Room {
     private Long dbId;
+    private Long version;
     private String roomId;
     private SocketIOClient player1;
     private SocketIOClient player2;

@@ -100,14 +100,22 @@ public class UltimateTicTacToe {
 
     }
 
-    private List<BoardState> initialBoard() {
-        List<BoardState> initialHistory = new ArrayList<>();
+    public static BoardState createInitialBoardState() {
         BoardState initialState = new BoardState();
         initialState.setAvailableBoard(4);
         initialState.setBigSquares(new ArrayList<>(Collections.nCopies(9, null)));
-        initialState.setSquares(new ArrayList<>(Collections.nCopies(9, (Collections.nCopies(9, null)))));
+        List<List<String>> squares = new ArrayList<>(9);
+        for (int i = 0; i < 9; i++) {
+            squares.add(new ArrayList<>(Collections.nCopies(9, null)));
+        }
+        initialState.setSquares(squares);
         initialState.setXIsNext(true);
-        initialHistory.add(initialState);
+        return initialState;
+    }
+
+    private List<BoardState> initialBoard() {
+        List<BoardState> initialHistory = new ArrayList<>();
+        initialHistory.add(createInitialBoardState());
         return initialHistory;
     }
 

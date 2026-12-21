@@ -13,6 +13,7 @@ import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionTemplate;
 
 import com.uttt.utttapi.game.ai.AiDifficulty;
+import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.GameResult;
 import com.uttt.utttapi.room.RecordStatus;
 import com.uttt.utttapi.room.Room;
@@ -40,7 +41,7 @@ public class RoomPersistenceService {
     @Transactional
     public RoomEntity insertNewRoom(String roomId, UUID playerXToken) {
         RoomEntity entity = roomMapper.toNewEntity(roomId, playerXToken);
-        return roomRepository.save(entity);
+        return roomRepository.saveAndFlush(entity);
     }
 
     @Transactional
@@ -51,20 +52,48 @@ public class RoomPersistenceService {
             AiDifficulty aiDifficulty,
             String aiRole) {
         RoomEntity entity = roomMapper.toNewAiEntity(roomId, humanToken, humanRole, aiDifficulty, aiRole);
-        return roomRepository.save(entity);
+        return roomRepository.saveAndFlush(entity);
     }
 
     public Room saveRoom(Room room) {
         ObjectOptimisticLockingFailureException lastFailure = null;
         for (int attempt = 0; attempt < MAX_OPTIMISTIC_RETRIES; attempt++) {
+            final int currentAttempt = attempt;
             try {
                 return saveRoomTxTemplate.execute(status -> {
+                    if (currentAttempt == 0 && room.getVersion() != null) {
+                        Long expectedVersion = room.getVersion();
+                        Instant lastActivity = room.getLastActivity() != null ? room.getLastActivity() : Instant.now();
+                        int updated = roomRepository.updateRoomIfVersionMatches(
+                                room.getDbId(),
+                                expectedVersion,
+                                room.getStatus(),
+                                room.getGameResult(),
+                                room.getGameMode() != null ? room.getGameMode() : GameMode.PVP,
+                                room.getAiDifficulty(),
+                                room.getAiRole(),
+                                GameStateCodec.encode(room.getGame().getState()),
+                                room.getPlayerXToken(),
+                                room.getPlayerOToken(),
+                                room.getDisconnectedPlayerToken(),
+                                room.getDisconnectTime(),
+                                lastActivity);
+                        if (updated == 1) {
+                            room.setVersion(expectedVersion + 1);
+                            room.setLastActivity(lastActivity);
+                            return room;
+                        }
+                        throw new ObjectOptimisticLockingFailureException(RoomEntity.class, room.getDbId());
+                    }
+
                     RoomEntity entity = roomRepository.findById(room.getDbId())
                             .orElseThrow(() -> new IllegalStateException(
                                     "Room entity not found for id " + room.getDbId()));
                     roomMapper.syncToEntity(room, entity);
                     RoomEntity saved = roomRepository.saveAndFlush(entity);
-                    return roomMapper.toRoom(saved);
+                    Room updatedRoom = roomMapper.toRoom(saved);
+                    room.setVersion(updatedRoom.getVersion());
+                    return updatedRoom;
                 });
             } catch (ObjectOptimisticLockingFailureException ex) {
                 lastFailure = ex;
@@ -106,5 +135,10 @@ public class RoomPersistenceService {
                     return true;
                 })
                 .orElse(false);
+    }
+
+    @Transactional
+    public int purgeInactiveRoomsClosedBefore(Instant cutoff) {
+        return roomRepository.deleteInactiveClosedBefore(cutoff);
     }
 }

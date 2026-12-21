@@ -45,7 +45,7 @@ public class RoomIdGenerator {
         return true;
     }
 
-    private String generateCandidate() {
+    public String generateCandidate() {
         StringBuilder sb = new StringBuilder(RoomIdConstants.LENGTH);
         for (int i = 0; i < RoomIdConstants.LENGTH; i++) {
             int index = secureRandom.nextInt(RoomIdConstants.CHARS.length());

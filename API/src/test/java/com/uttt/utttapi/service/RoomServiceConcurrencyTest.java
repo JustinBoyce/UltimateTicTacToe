@@ -73,6 +73,8 @@ class RoomServiceConcurrencyTest {
         roomMapper = new RoomMapper();
         aiTurnScheduler = new AiTurnScheduler();
 
+        when(roomIdGenerator.generateCandidate())
+                .thenAnswer(inv -> String.format("RM%04d", roomCodeSeq.getAndIncrement()));
         when(roomIdGenerator.generateUniqueActiveRoomId())
                 .thenAnswer(inv -> String.format("RM%04d", roomCodeSeq.getAndIncrement()));
 
@@ -382,5 +384,27 @@ class RoomServiceConcurrencyTest {
         assertNull(room.getGameResult());
         assertTrue(p1States.isEmpty(), "Must not broadcast state_update when saveRoom fails");
         verify(p1).sendEvent(eq("error"), any());
+    }
+
+    @Test
+    void createRoomRetriesOnActiveRoomIdUniqueConstraintViolation() {
+        SocketIOClient client = mockClient();
+        AtomicInteger attempts = new AtomicInteger(0);
+        when(persistenceService.insertNewRoom(anyString(), any())).thenAnswer(inv -> {
+            if (attempts.incrementAndGet() == 1) {
+                throw new org.springframework.dao.DataIntegrityViolationException(
+                        "duplicate key value violates unique constraint \"uq_rooms_active_room_id\"");
+            }
+            RoomEntity entity = roomMapper.toNewEntity(inv.getArgument(0), inv.getArgument(1));
+            entity.setId(idSeq.getAndIncrement());
+            dbStore.put(entity.getId(), entity);
+            return entity;
+        });
+
+        Room created = roomService.createRoomAndJoinCreator(client);
+
+        assertNotNull(created);
+        assertEquals(2, attempts.get());
+        assertTrue(roomService.isSessionInRoom(created.getRoomId(), client.getSessionId()));
     }
 }

@@ -64,6 +64,8 @@ class RoomServiceAiLifecycleTest {
         roomMapper = new RoomMapper();
         aiTurnScheduler = new AiTurnScheduler();
 
+        when(roomIdGenerator.generateCandidate())
+                .thenAnswer(inv -> String.format("AI%04d", roomCodeSeq.getAndIncrement()));
         when(roomIdGenerator.generateUniqueActiveRoomId())
                 .thenAnswer(inv -> String.format("AI%04d", roomCodeSeq.getAndIncrement()));
 

@@ -7,7 +7,6 @@ import org.hibernate.annotations.JdbcTypeCode;
 import org.hibernate.type.SqlTypes;
 
 import com.uttt.utttapi.game.ai.AiDifficulty;
-import com.uttt.utttapi.game.state.State;
 import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.GameResult;
 import com.uttt.utttapi.room.RecordStatus;
@@ -63,7 +62,7 @@ public class RoomEntity {
 
     @JdbcTypeCode(SqlTypes.JSON)
     @Column(name = "game_state", nullable = false, columnDefinition = "jsonb")
-    private State gameState;
+    private PersistedGameState gameState;
 
     @Column(name = "player_x_token")
     private UUID playerXToken;

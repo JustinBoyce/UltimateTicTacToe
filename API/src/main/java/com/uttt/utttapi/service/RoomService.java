@@ -1,5 +1,7 @@
 package com.uttt.utttapi.service;
 
+import java.sql.SQLException;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.Objects;
@@ -9,7 +11,11 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
 
@@ -38,6 +44,7 @@ import com.uttt.utttapi.room.RoomIdGenerator;
 import com.uttt.utttapi.room.RoomStatus;
 
 import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
 import lombok.extern.slf4j.Slf4j;
 
 @Service
@@ -45,6 +52,7 @@ import lombok.extern.slf4j.Slf4j;
 public class RoomService {
 
     private static final int LOCK_STRIPES = 256;
+    private static final int MAX_ROOM_ID_INSERT_ATTEMPTS = 20;
     private static final String CREATING_ROOM_SENTINEL = "__CREATING__";
 
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
@@ -52,12 +60,17 @@ public class RoomService {
     private final Object[] roomLockStripes = new Object[LOCK_STRIPES];
     private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(1);
     private static final long RECONNECTION_TIMEOUT_SECONDS = 60;
+    private static final long DEFAULT_DB_SWEEP_INTERVAL_SECONDS = 300;
+    private static final long DEFAULT_RETENTION_DAYS = 30;
+    private static final long RETENTION_SWEEP_INTERVAL_HOURS = 24;
 
     private final SocketIOServer server;
     private final RoomPersistenceService roomPersistenceService;
     private final RoomMapper roomMapper;
     private final RoomIdGenerator roomIdGenerator;
     private final AiTurnScheduler aiTurnScheduler;
+    private final long dbSweepIntervalSeconds;
+    private final long retentionDays;
 
     public RoomService(
             SocketIOServer server,
@@ -65,6 +78,19 @@ public class RoomService {
             RoomMapper roomMapper,
             RoomIdGenerator roomIdGenerator,
             AiTurnScheduler aiTurnScheduler) {
+        this(server, roomPersistenceService, roomMapper, roomIdGenerator, aiTurnScheduler,
+                DEFAULT_DB_SWEEP_INTERVAL_SECONDS, DEFAULT_RETENTION_DAYS);
+    }
+
+    @Autowired
+    public RoomService(
+            SocketIOServer server,
+            RoomPersistenceService roomPersistenceService,
+            RoomMapper roomMapper,
+            RoomIdGenerator roomIdGenerator,
+            AiTurnScheduler aiTurnScheduler,
+            @Value("${uttt.rooms.db-sweep-interval-seconds:300}") long dbSweepIntervalSeconds,
+            @Value("${uttt.rooms.retention-days:30}") long retentionDays) {
         for (int i = 0; i < LOCK_STRIPES; i++) {
             roomLockStripes[i] = new Object();
         }
@@ -73,6 +99,8 @@ public class RoomService {
         this.roomMapper = roomMapper;
         this.roomIdGenerator = roomIdGenerator;
         this.aiTurnScheduler = aiTurnScheduler;
+        this.dbSweepIntervalSeconds = dbSweepIntervalSeconds;
+        this.retentionDays = retentionDays;
     }
 
     public Object getRoomLock(String roomId) {
@@ -87,6 +115,25 @@ public class RoomService {
     public void init() {
         sweepExpiredReconnectsFromDb();
         scheduler.scheduleAtFixedRate(this::checkReconnectionTimeouts, 5, 5, TimeUnit.SECONDS);
+        if (dbSweepIntervalSeconds > 0) {
+            scheduler.scheduleAtFixedRate(
+                    this::sweepExpiredReconnectsFromDbSafe,
+                    dbSweepIntervalSeconds,
+                    dbSweepIntervalSeconds,
+                    TimeUnit.SECONDS);
+        }
+        if (retentionDays > 0) {
+            scheduler.scheduleAtFixedRate(
+                    this::purgeExpiredInactiveRoomsSafe,
+                    1,
+                    RETENTION_SWEEP_INTERVAL_HOURS,
+                    TimeUnit.HOURS);
+        }
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        scheduler.shutdownNow();
     }
 
     public Room createRoomAndJoinCreator(SocketIOClient client) {
@@ -99,9 +146,10 @@ public class RoomService {
         String roomId;
         Room room;
         try {
-            roomId = roomIdGenerator.generateUniqueActiveRoomId();
             UUID playerXToken = UUID.randomUUID();
-            RoomEntity entity = roomPersistenceService.insertNewRoom(roomId, playerXToken);
+            RoomEntity entity = insertWithUniqueRoomId(
+                    candidate -> roomPersistenceService.insertNewRoom(candidate, playerXToken));
+            roomId = entity.getRoomId();
             room = roomMapper.toRoom(entity);
             room.setPlayerXToken(playerXToken);
             room.setPlayer1(client);
@@ -136,11 +184,11 @@ public class RoomService {
         String roomId;
         Room room;
         try {
-            roomId = roomIdGenerator.generateUniqueActiveRoomId();
             UUID humanToken = UUID.randomUUID();
 
-            RoomEntity entity = roomPersistenceService.insertNewAiRoom(
-                    roomId, humanToken, humanRole, difficulty, aiRole);
+            RoomEntity entity = insertWithUniqueRoomId(candidate -> roomPersistenceService.insertNewAiRoom(
+                    candidate, humanToken, humanRole, difficulty, aiRole));
+            roomId = entity.getRoomId();
             room = roomMapper.toRoom(entity);
             room.setGameMode(GameMode.AI);
             room.setAiDifficulty(difficulty);
@@ -365,6 +413,7 @@ public class RoomService {
         Room updated = roomPersistenceService.saveRoom(room);
         room.setGameResult(updated.getGameResult());
         room.setStatus(updated.getStatus());
+        room.setVersion(updated.getVersion());
         cacheRoom(room);
     }
 
@@ -584,7 +633,65 @@ public class RoomService {
                 }
             }
         }
-        sweepExpiredReconnectsFromDb();
+    }
+
+    private void sweepExpiredReconnectsFromDbSafe() {
+        try {
+            sweepExpiredReconnectsFromDb();
+        } catch (Exception ex) {
+            log.error("Periodic DB reconnect sweep failed", ex);
+        }
+    }
+
+    private void purgeExpiredInactiveRoomsSafe() {
+        try {
+            purgeExpiredInactiveRooms();
+        } catch (Exception ex) {
+            log.error("Periodic inactive room retention purge failed", ex);
+        }
+    }
+
+    void purgeExpiredInactiveRooms() {
+        if (retentionDays <= 0) {
+            return;
+        }
+        Instant cutoff = Instant.now().minus(Duration.ofDays(retentionDays));
+        int deleted = roomPersistenceService.purgeInactiveRoomsClosedBefore(cutoff);
+        if (deleted > 0) {
+            log.info("Purged {} inactive rooms closed before {}", deleted, cutoff);
+        }
+    }
+
+    private RoomEntity insertWithUniqueRoomId(Function<String, RoomEntity> inserter) {
+        for (int attempt = 0; attempt < MAX_ROOM_ID_INSERT_ATTEMPTS; attempt++) {
+            String candidate = roomIdGenerator.generateCandidate();
+            try {
+                return inserter.apply(candidate);
+            } catch (DataIntegrityViolationException ex) {
+                if (!isActiveRoomIdUniqueViolation(ex)) {
+                    throw ex;
+                }
+                log.info("Room code collision on {}, retrying (attempt {}/{})",
+                        candidate, attempt + 1, MAX_ROOM_ID_INSERT_ATTEMPTS);
+            }
+        }
+        throw new IllegalStateException(
+                "Failed to insert unique active room id after " + MAX_ROOM_ID_INSERT_ATTEMPTS + " attempts");
+    }
+
+    private static boolean isActiveRoomIdUniqueViolation(Throwable ex) {
+        Throwable curr = ex;
+        while (curr != null) {
+            if (curr instanceof SQLException sqlEx && "23505".equals(sqlEx.getSQLState())) {
+                return true;
+            }
+            String msg = curr.getMessage();
+            if (msg != null && msg.contains("uq_rooms_active_room_id")) {
+                return true;
+            }
+            curr = curr.getCause();
+        }
+        return false;
     }
 
     private void softCloseOrphanCreatedRoom(Room room) {
@@ -654,6 +761,7 @@ public class RoomService {
         Room updated = roomPersistenceService.saveRoom(room);
         room.setGameResult(updated.getGameResult());
         room.setStatus(updated.getStatus());
+        room.setVersion(updated.getVersion());
         cacheRoom(room);
     }
 
