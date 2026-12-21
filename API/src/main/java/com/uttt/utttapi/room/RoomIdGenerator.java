@@ -1,6 +1,7 @@
 package com.uttt.utttapi.room;
 
 import java.security.SecureRandom;
+import java.util.Locale;
 
 import org.springframework.stereotype.Component;
 
@@ -26,6 +27,10 @@ public class RoomIdGenerator {
             }
         }
         throw new IllegalStateException("Failed to generate unique active room id after " + MAX_ATTEMPTS + " attempts");
+    }
+
+    public static String normalize(String roomId) {
+        return roomId == null ? null : roomId.trim().toUpperCase(Locale.ROOT);
     }
 
     public static boolean isValidRoomId(String roomId) {

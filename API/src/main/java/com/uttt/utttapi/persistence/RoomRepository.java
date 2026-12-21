@@ -16,6 +16,21 @@ public interface RoomRepository extends JpaRepository<RoomEntity, Long> {
 
     boolean existsByRoomIdAndRecordStatus(String roomId, RecordStatus recordStatus);
 
+    interface ExpiredRoomRef {
+        Long getId();
+        String getRoomId();
+    }
+
+    @Query("""
+            SELECT r.id AS id, r.roomId AS roomId
+            FROM RoomEntity r
+            WHERE r.recordStatus = com.uttt.utttapi.room.RecordStatus.ACTIVE
+              AND r.gameStatus = com.uttt.utttapi.room.RoomStatus.WAITING_RECONNECT
+              AND r.disconnectAt IS NOT NULL
+              AND r.disconnectAt < :cutoff
+            """)
+    List<ExpiredRoomRef> findExpiredReconnectRefs(@Param("cutoff") Instant cutoff);
+
     @Query("""
             SELECT r FROM RoomEntity r
             WHERE r.recordStatus = com.uttt.utttapi.room.RecordStatus.ACTIVE

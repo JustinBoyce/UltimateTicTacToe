@@ -14,6 +14,7 @@ import com.uttt.utttapi.messages.clientMessages.MoveMade;
 import com.uttt.utttapi.messages.serverMessages.RoomMessage;
 import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.Room;
+import com.uttt.utttapi.room.RoomIdGenerator;
 import com.uttt.utttapi.service.RoomService;
 import com.uttt.utttapi.service.SocketService;
 
@@ -48,28 +49,28 @@ public class SocketListener {
     private DataListener<Message> onChatReceived() {
         return (senderClient, data, ackSender) -> {
             log.info(data.toString());
-            socketService.sendMessage(data.getRoom(), "get_message", senderClient, data.getMessage());
+            socketService.sendMessage(RoomIdGenerator.normalize(data.getRoom()), "get_message", senderClient, data.getMessage());
         };
     }
 
     private DataListener<MoveMade> onMoveMade() {
         return (senderClient, data, ackSender) -> {
             log.info(data.toString());
-            socketService.moveMade(data.getRoom(), "move_made", senderClient, data.getI(), data.getJ());
+            socketService.moveMade(RoomIdGenerator.normalize(data.getRoom()), "move_made", senderClient, data.getI(), data.getJ());
         };
     }
 
     private DataListener<Message> onResetBoard() {
         return (senderClient, data, ackSender) -> {
             log.info("Reset board requested: " + data.toString());
-            socketService.resetBoard(data.getRoom(), "reset_board", senderClient);
+            socketService.resetBoard(RoomIdGenerator.normalize(data.getRoom()), "reset_board", senderClient);
         };
     }
 
     private DataListener<Message> onSetAlmostWon() {
         return (senderClient, data, ackSender) -> {
             log.info("Set almost won requested: " + data.toString());
-            socketService.setAlmostWon(data.getRoom(), senderClient);
+            socketService.setAlmostWon(RoomIdGenerator.normalize(data.getRoom()), senderClient);
         };
     }
 
@@ -141,7 +142,7 @@ public class SocketListener {
                 return;
             }
 
-            Room room = roomService.joinRoom(roomId.trim().toUpperCase(), senderClient);
+            Room room = roomService.joinRoom(RoomIdGenerator.normalize(roomId), senderClient);
             if (room != null) {
                 String role = room.getPlayerRole(senderClient);
                 String token = room.getPlayerTokenForRole(role) != null
@@ -173,7 +174,7 @@ public class SocketListener {
                 return;
             }
 
-            Room room = roomService.handleReconnect(senderClient, roomId.trim().toUpperCase(), data.getPlayerToken());
+            Room room = roomService.handleReconnect(senderClient, RoomIdGenerator.normalize(roomId), data.getPlayerToken());
             if (room == null) {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER,
                         "Failed to reconnect. Room may not exist or token is invalid."));

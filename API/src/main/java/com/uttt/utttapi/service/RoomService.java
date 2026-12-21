@@ -2,6 +2,7 @@ package com.uttt.utttapi.service;
 
 import java.time.Instant;
 import java.util.Map;
+import java.util.Objects;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -9,8 +10,8 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
 
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
@@ -29,6 +30,7 @@ import com.uttt.utttapi.messages.serverMessages.StateMessage;
 import com.uttt.utttapi.persistence.RoomEntity;
 import com.uttt.utttapi.persistence.RoomMapper;
 import com.uttt.utttapi.persistence.RoomPersistenceService;
+import com.uttt.utttapi.persistence.RoomRepository;
 import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.GameResult;
 import com.uttt.utttapi.room.Room;
@@ -43,6 +45,7 @@ import lombok.extern.slf4j.Slf4j;
 public class RoomService {
 
     private static final int LOCK_STRIPES = 256;
+    private static final String CREATING_ROOM_SENTINEL = "__CREATING__";
 
     private final Map<String, Room> rooms = new ConcurrentHashMap<>();
     private final Map<UUID, String> playerToRoom = new ConcurrentHashMap<>();
@@ -76,7 +79,8 @@ public class RoomService {
         if (roomId == null) {
             throw new IllegalArgumentException("roomId must not be null");
         }
-        return roomLockStripes[Math.floorMod(roomId.hashCode(), LOCK_STRIPES)];
+        String normalized = RoomIdGenerator.normalize(roomId);
+        return roomLockStripes[Math.floorMod(normalized.hashCode(), LOCK_STRIPES)];
     }
 
     @PostConstruct
@@ -85,56 +89,82 @@ public class RoomService {
         scheduler.scheduleAtFixedRate(this::checkReconnectionTimeouts, 5, 5, TimeUnit.SECONDS);
     }
 
-    @Transactional
     public Room createRoomAndJoinCreator(SocketIOClient client) {
         UUID sessionId = client.getSessionId();
-        if (playerToRoom.containsKey(sessionId)) {
-            log.warn("Player {} already in room {}", sessionId, playerToRoom.get(sessionId));
+        if (playerToRoom.putIfAbsent(sessionId, CREATING_ROOM_SENTINEL) != null) {
+            log.warn("Player {} already in room or creating room ({})", sessionId, playerToRoom.get(sessionId));
             return null;
         }
 
-        String roomId = roomIdGenerator.generateUniqueActiveRoomId();
-        UUID playerXToken = UUID.randomUUID();
-        RoomEntity entity = roomPersistenceService.insertNewRoom(roomId, playerXToken);
-        Room room = roomMapper.toRoom(entity);
-        room.setPlayerXToken(playerXToken);
-        room.setPlayer1(client);
-        playerToRoom.put(sessionId, roomId);
-        client.joinRoom(roomId);
-        cacheRoom(room);
-        log.info("Room {} created; player {} joined as X", roomId, sessionId);
-        return room;
+        String roomId;
+        Room room;
+        try {
+            roomId = roomIdGenerator.generateUniqueActiveRoomId();
+            UUID playerXToken = UUID.randomUUID();
+            RoomEntity entity = roomPersistenceService.insertNewRoom(roomId, playerXToken);
+            room = roomMapper.toRoom(entity);
+            room.setPlayerXToken(playerXToken);
+            room.setPlayer1(client);
+        } catch (RuntimeException ex) {
+            playerToRoom.remove(sessionId, CREATING_ROOM_SENTINEL);
+            throw ex;
+        }
+
+        Object lock = getRoomLock(roomId);
+        synchronized (lock) {
+            if (!playerToRoom.replace(sessionId, CREATING_ROOM_SENTINEL, roomId)) {
+                log.info("Client {} disconnected while creating room {}; soft-closing new room", sessionId, roomId);
+                softCloseOrphanCreatedRoom(room);
+                return null;
+            }
+            client.joinRoom(roomId);
+            cacheRoom(room);
+            log.info("Room {} created; player {} joined as X", roomId, sessionId);
+            return room;
+        }
     }
 
     public Room createAiRoom(SocketIOClient client, AiDifficulty difficulty, String preferredRole) {
         UUID sessionId = client.getSessionId();
-        if (playerToRoom.containsKey(sessionId)) {
-            log.warn("Player {} already in room {}", sessionId, playerToRoom.get(sessionId));
+        if (playerToRoom.putIfAbsent(sessionId, CREATING_ROOM_SENTINEL) != null) {
+            log.warn("Player {} already in room or creating room ({})", sessionId, playerToRoom.get(sessionId));
             return null;
         }
 
         String humanRole = resolveHumanRole(preferredRole);
         String aiRole = "X".equals(humanRole) ? "O" : "X";
-        String roomId = roomIdGenerator.generateUniqueActiveRoomId();
-        UUID humanToken = UUID.randomUUID();
+        String roomId;
+        Room room;
+        try {
+            roomId = roomIdGenerator.generateUniqueActiveRoomId();
+            UUID humanToken = UUID.randomUUID();
 
-        RoomEntity entity = roomPersistenceService.insertNewAiRoom(
-                roomId, humanToken, humanRole, difficulty, aiRole);
-        Room room = roomMapper.toRoom(entity);
-        room.setGameMode(GameMode.AI);
-        room.setAiDifficulty(difficulty);
-        room.setAiRole(aiRole);
-        room.setStatus(RoomStatus.IN_PROGRESS);
-        if ("X".equals(humanRole)) {
-            room.setPlayerXToken(humanToken);
-            room.setPlayer1(client);
-        } else {
-            room.setPlayerOToken(humanToken);
-            room.setPlayer2(client);
+            RoomEntity entity = roomPersistenceService.insertNewAiRoom(
+                    roomId, humanToken, humanRole, difficulty, aiRole);
+            room = roomMapper.toRoom(entity);
+            room.setGameMode(GameMode.AI);
+            room.setAiDifficulty(difficulty);
+            room.setAiRole(aiRole);
+            room.setStatus(RoomStatus.IN_PROGRESS);
+            if ("X".equals(humanRole)) {
+                room.setPlayerXToken(humanToken);
+                room.setPlayer1(client);
+            } else {
+                room.setPlayerOToken(humanToken);
+                room.setPlayer2(client);
+            }
+        } catch (RuntimeException ex) {
+            playerToRoom.remove(sessionId, CREATING_ROOM_SENTINEL);
+            throw ex;
         }
+
         Object lock = getRoomLock(roomId);
         synchronized (lock) {
-            playerToRoom.put(sessionId, roomId);
+            if (!playerToRoom.replace(sessionId, CREATING_ROOM_SENTINEL, roomId)) {
+                log.info("Client {} disconnected while creating AI room {}; soft-closing new room", sessionId, roomId);
+                softCloseOrphanCreatedRoom(room);
+                return null;
+            }
             client.joinRoom(roomId);
             cacheRoom(room);
 
@@ -234,64 +264,88 @@ public class RoomService {
     }
 
     public Room joinRoom(String roomId, SocketIOClient client) {
-        if (!RoomIdGenerator.isValidRoomId(roomId)) {
+        String normalizedRoomId = RoomIdGenerator.normalize(roomId);
+        if (!RoomIdGenerator.isValidRoomId(normalizedRoomId)) {
             log.warn("Invalid room id format: {}", roomId);
             return null;
         }
 
-        Room room = getOrLoadActiveRoom(roomId);
-        if (room == null) {
-            log.warn("Active room {} does not exist", roomId);
-            return null;
-        }
+        Object lock = getRoomLock(normalizedRoomId);
+        synchronized (lock) {
+            Room room = getOrLoadActiveRoom(normalizedRoomId);
+            if (room == null) {
+                log.warn("Active room {} does not exist", normalizedRoomId);
+                return null;
+            }
 
-        if (room.getStatus() == RoomStatus.WAITING_RECONNECT) {
-            return handleReconnect(client, roomId, null);
-        }
+            if (room.getStatus() == RoomStatus.WAITING_RECONNECT) {
+                return handleReconnect(client, normalizedRoomId, null);
+            }
 
-        if (room.isFull()) {
-            log.warn("Room {} is already full", roomId);
-            return null;
-        }
+            if (room.containsPlayer(client)) {
+                return room;
+            }
 
-        UUID sessionId = client.getSessionId();
-        if (playerToRoom.containsKey(sessionId)) {
-            String existingRoomId = playerToRoom.get(sessionId);
-            if (!existingRoomId.equals(roomId)) {
+            if (room.isFull()) {
+                log.warn("Room {} is already full", normalizedRoomId);
+                return null;
+            }
+
+            if (room.getPlayer2() != null || room.getStatus() != RoomStatus.WAITING_FOR_PLAYER) {
+                log.warn("Room {} is not open for joining (status={})", normalizedRoomId, room.getStatus());
+                return null;
+            }
+
+            UUID sessionId = client.getSessionId();
+            String existingRoomId = playerToRoom.putIfAbsent(sessionId, normalizedRoomId);
+            if (existingRoomId != null && !existingRoomId.equals(normalizedRoomId)) {
                 log.warn("Player {} is already in room {}", sessionId, existingRoomId);
                 return null;
             }
-        }
 
-        if (room.getPlayer2() == null && room.getStatus() == RoomStatus.WAITING_FOR_PLAYER) {
             UUID playerOToken = UUID.randomUUID();
             room.setPlayer2(client);
             room.setPlayerOToken(playerOToken);
-            playerToRoom.put(sessionId, roomId);
-            client.joinRoom(roomId);
             room.setStatus(RoomStatus.IN_PROGRESS);
             room.updateActivity();
-            persistRoom(room);
+            try {
+                persistRoom(room);
+            } catch (RuntimeException ex) {
+                room.setPlayer2(null);
+                room.setPlayerOToken(null);
+                room.setStatus(RoomStatus.WAITING_FOR_PLAYER);
+                if (existingRoomId == null) {
+                    playerToRoom.remove(sessionId, normalizedRoomId);
+                }
+                log.error("Failed to persist player {} joining room {}; rolled back in-memory state",
+                        sessionId, normalizedRoomId, ex);
+                throw ex;
+            }
+
+            client.joinRoom(normalizedRoomId);
 
             State initialState = room.getGame().getState();
-            for (SocketIOClient roomClient : server.getRoomOperations(roomId).getClients()) {
+            for (SocketIOClient roomClient : server.getRoomOperations(normalizedRoomId).getClients()) {
                 String role = room.getPlayerRole(roomClient);
                 roomClient.sendEvent("game_started", roomMessage(
-                        "Game started", roomId, role, RoomStatus.IN_PROGRESS, room));
+                        "Game started", normalizedRoomId, role, RoomStatus.IN_PROGRESS, room));
                 roomClient.sendEvent("state_update", new StateMessage(initialState));
             }
-            log.info("Player {} joined room {} as O", sessionId, roomId);
+            log.info("Player {} joined room {} as O", sessionId, normalizedRoomId);
+            return room;
         }
-
-        return room;
     }
 
     public Room getRoom(String roomId) {
-        Room cached = rooms.get(roomId);
+        String normalizedRoomId = RoomIdGenerator.normalize(roomId);
+        if (normalizedRoomId == null || normalizedRoomId.isEmpty()) {
+            return null;
+        }
+        Room cached = rooms.get(normalizedRoomId);
         if (cached != null) {
             return cached;
         }
-        return getOrLoadActiveRoom(roomId);
+        return getOrLoadActiveRoom(normalizedRoomId);
     }
 
     public UltimateTicTacToe getGame(String roomId) {
@@ -330,6 +384,13 @@ public class RoomService {
     public void handleDisconnect(SocketIOClient client) {
         UUID sessionId = client.getSessionId();
         String roomId = playerToRoom.get(sessionId);
+        if (CREATING_ROOM_SENTINEL.equals(roomId)) {
+            if (playerToRoom.remove(sessionId, CREATING_ROOM_SENTINEL)) {
+                log.info("Client {} disconnected while creating a room", sessionId);
+                return;
+            }
+            roomId = playerToRoom.get(sessionId);
+        }
         if (roomId == null) {
             roomId = findRoomIdByPlayerSession(sessionId);
         }
@@ -397,12 +458,13 @@ public class RoomService {
     }
 
     public Room handleReconnect(SocketIOClient client, String roomId, String playerToken) {
-        if (!RoomIdGenerator.isValidRoomId(roomId)) {
+        String normalizedRoomId = RoomIdGenerator.normalize(roomId);
+        if (!RoomIdGenerator.isValidRoomId(normalizedRoomId)) {
             return null;
         }
 
         if (playerToken == null || playerToken.isBlank()) {
-            log.warn("Reconnect to room {} without playerToken", roomId);
+            log.warn("Reconnect to room {} without playerToken", normalizedRoomId);
             return null;
         }
 
@@ -410,36 +472,36 @@ public class RoomService {
         try {
             token = UUID.fromString(playerToken);
         } catch (IllegalArgumentException e) {
-            log.warn("Invalid playerToken for room {}", roomId);
+            log.warn("Invalid playerToken for room {}", normalizedRoomId);
             return null;
         }
 
-        Object lock = getRoomLock(roomId);
+        Object lock = getRoomLock(normalizedRoomId);
         synchronized (lock) {
-            Room room = getOrLoadActiveRoom(roomId);
+            Room room = getOrLoadActiveRoom(normalizedRoomId);
             if (room == null) {
                 return null;
             }
 
             String role = room.getRoleForToken(token);
             if (role == null) {
-                log.warn("Token does not match any seat in room {}", roomId);
+                log.warn("Token does not match any seat in room {}", normalizedRoomId);
                 return null;
             }
 
             if (room.getStatus() == RoomStatus.WAITING_RECONNECT) {
                 if (!token.equals(room.getDisconnectedPlayerToken())) {
-                    log.warn("Token is not the disconnected player for room {}", roomId);
+                    log.warn("Token is not the disconnected player for room {}", normalizedRoomId);
                     return null;
                 }
-                return bindPlayerAndFinalizeReconnect(client, room, roomId, role);
+                return bindPlayerAndFinalizeReconnect(client, room, normalizedRoomId, role);
             }
 
             if (room.getStatus() == RoomStatus.IN_PROGRESS || room.getStatus() == RoomStatus.ENDED) {
-                return tryReconnectToOpenSlot(client, room, roomId, role);
+                return tryReconnectToOpenSlot(client, room, normalizedRoomId, role);
             }
 
-            log.warn("Room {} not accepting reconnect (status: {})", roomId, room.getStatus());
+            log.warn("Room {} not accepting reconnect (status: {})", normalizedRoomId, room.getStatus());
             return null;
         }
     }
@@ -451,7 +513,7 @@ public class RoomService {
     public void leaveRoom(SocketIOClient client) {
         UUID sessionId = client.getSessionId();
         String roomId = playerToRoom.get(sessionId);
-        if (roomId == null) {
+        if (roomId == null || CREATING_ROOM_SENTINEL.equals(roomId)) {
             client.sendEvent("error", new Message(MessageType.SERVER, "Not in a room"));
             return;
         }
@@ -525,11 +587,49 @@ public class RoomService {
         sweepExpiredReconnectsFromDb();
     }
 
-    private void sweepExpiredReconnectsFromDb() {
-        var expired = roomPersistenceService.findAndSoftCloseExpiredReconnects();
-        for (RoomEntity entity : expired) {
-            rooms.remove(entity.getRoomId());
-            log.info("DB sweep soft-closed room {} (reconnect timeout)", entity.getRoomId());
+    private void softCloseOrphanCreatedRoom(Room room) {
+        try {
+            roomPersistenceService.softClose(room, GameResult.CANCELLED);
+        } catch (Exception ex) {
+            log.error("Failed to soft-close orphan room {} created before client disconnect", room.getRoomId(), ex);
+        }
+    }
+
+    void sweepExpiredReconnectsFromDb() {
+        Instant cutoff = Instant.now().minusSeconds(RECONNECTION_TIMEOUT_SECONDS);
+        var expiredRefs = roomPersistenceService.findExpiredReconnectRefs(cutoff);
+        for (RoomRepository.ExpiredRoomRef ref : expiredRefs) {
+            String roomId = ref.getRoomId();
+            Long dbId = ref.getId();
+            if (roomId == null || dbId == null) {
+                continue;
+            }
+            synchronized (getRoomLock(roomId)) {
+                boolean closed;
+                try {
+                    closed = roomPersistenceService.softCloseIfStillExpiredReconnect(dbId, cutoff);
+                } catch (ObjectOptimisticLockingFailureException ex) {
+                    log.info("Skipping DB sweep for room {} (id={}); modified concurrently", roomId, dbId);
+                    continue;
+                }
+                if (!closed) {
+                    continue;
+                }
+                Room cached = rooms.get(roomId);
+                if (cached != null && Objects.equals(cached.getDbId(), dbId)) {
+                    SocketIOClient remaining = getConnectedPlayerByDisconnectedToken(cached);
+                    if (remaining != null) {
+                        remaining.sendEvent("room_timeout", roomMessage(
+                                "Opponent did not reconnect in time. Room closed.",
+                                cached.getRoomId(),
+                                cached.getPlayerRole(remaining),
+                                RoomStatus.ENDED,
+                                cached));
+                    }
+                    cleanupRoom(roomId);
+                }
+                log.info("DB sweep soft-closed room {} (id={}, reconnect timeout)", roomId, dbId);
+            }
         }
     }
 

@@ -11,6 +11,7 @@ import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
 import com.uttt.utttapi.messages.serverMessages.StateMessage;
 import com.uttt.utttapi.room.Room;
+import com.uttt.utttapi.room.RoomIdGenerator;
 import com.uttt.utttapi.room.RoomStatus;
 
 import lombok.extern.slf4j.Slf4j;
@@ -41,51 +42,53 @@ public class SocketService {
     }
 
     public void moveMade(String room, String eventName, SocketIOClient senderClient, int i, int j) {
-        log.info("Move made: {} {} in room {}", i, j, room);
+        String roomId = RoomIdGenerator.normalize(room);
+        log.info("Move made: {} {} in room {}", i, j, roomId);
 
-        if (room == null || room.isBlank()) {
+        if (roomId == null || roomId.isEmpty()) {
             log.warn("Move made with missing room ID");
             senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
             return;
         }
 
-        Object lock = roomService.getRoomLock(room);
+        Object lock = roomService.getRoomLock(roomId);
         synchronized (lock) {
             // Validate room exists
-            Room roomObj = roomService.getRoom(room);
+            Room roomObj = roomService.getRoom(roomId);
             if (roomObj == null) {
-                log.warn("Room {} does not exist", room);
+                log.warn("Room {} does not exist", roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
                 return;
             }
 
             if (!isPlayerInRoom(roomObj, senderClient)) {
-                log.warn("Player {} is not in room {}", senderClient.getSessionId(), room);
+                log.warn("Player {} is not in room {}", senderClient.getSessionId(), roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "You are not in this room"));
                 return;
             }
 
             if (!isActivePlay(roomObj)) {
-                log.warn("Room {} is not in active play. Status: {}", room, roomObj.getStatus());
+                log.warn("Room {} is not in active play. Status: {}", roomId, roomObj.getStatus());
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Game is not in progress"));
                 return;
             }
 
-            UltimateTicTacToe game = roomService.getGame(room);
+            UltimateTicTacToe game = roomService.getGame(roomId);
             if (game == null) {
-                log.error("Game instance not found for room {}", room);
+                log.error("Game instance not found for room {}", roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Game instance not found"));
                 return;
             }
 
             State currentState = game.getState();
+            int previousHistorySize = currentState.getHistory().size();
             BoardState currentBoardState = currentState.getHistory().getLast();
             String playerRole = roomObj.getPlayerRole(senderClient);
             boolean isPlayerX = "X".equals(playerRole);
 
             // Check if it's the correct player's turn
             if (currentBoardState.getXIsNext() != isPlayerX) {
-                log.warn("Not {}'s turn in room {}", playerRole, room);
+                log.warn("Not {}'s turn in room {}", playerRole, roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Not your turn"));
                 return;
             }
@@ -93,16 +96,28 @@ public class SocketService {
             // Call game logic
             State returnState = game.makeMove(i, j);
             if (returnState == null) {
-                log.warn("Invalid move: {} {} in room {}", i, j, room);
+                log.warn("Invalid move: {} {} in room {}", i, j, roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Invalid move"));
                 return;
             }
 
             log.info("Move successful. New state: {}", returnState.toString());
-            roomService.saveRoom(roomObj);
+            try {
+                roomService.saveRoom(roomObj);
+            } catch (Exception ex) {
+                if (returnState.getHistory().size() > previousHistorySize) {
+                    returnState.getHistory().removeLast();
+                }
+                roomObj.setGameResult(null);
+                roomObj.setStatus(RoomStatus.IN_PROGRESS);
+                log.error("Failed to persist move {} {} in room {}; rolled back in-memory state",
+                        i, j, roomId, ex);
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Failed to save move"));
+                return;
+            }
 
             // Send updates to every client in the room
-            for (SocketIOClient client : server.getRoomOperations(room).getClients()) {
+            for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
                 client.sendEvent("state_update", new StateMessage(returnState));
             }
 
@@ -111,26 +126,27 @@ public class SocketService {
     }
 
     public void resetBoard(String room, String eventName, SocketIOClient senderClient) {
-        log.info("Resetting board in room {}", room);
+        String roomId = RoomIdGenerator.normalize(room);
+        log.info("Resetting board in room {}", roomId);
 
-        if (room == null || room.isBlank()) {
+        if (roomId == null || roomId.isEmpty()) {
             log.warn("Reset board requested with missing room ID");
             senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
             return;
         }
 
-        Object lock = roomService.getRoomLock(room);
+        Object lock = roomService.getRoomLock(roomId);
         synchronized (lock) {
             // Validate room exists
-            Room roomObj = roomService.getRoom(room);
+            Room roomObj = roomService.getRoom(roomId);
             if (roomObj == null) {
-                log.warn("Room {} does not exist", room);
+                log.warn("Room {} does not exist", roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
                 return;
             }
 
             if (!isPlayerInRoom(roomObj, senderClient)) {
-                log.warn("Player {} is not in room {}", senderClient.getSessionId(), room);
+                log.warn("Player {} is not in room {}", senderClient.getSessionId(), roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "You are not in this room"));
                 return;
             }
@@ -140,7 +156,7 @@ public class SocketService {
             log.info("Board reset. Initial state: {}", initialState.toString());
 
             // Send updates to every client in the room
-            for (SocketIOClient client : server.getRoomOperations(room).getClients()) {
+            for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
                 client.sendEvent("state_update", new StateMessage(initialState));
             }
 
@@ -149,47 +165,48 @@ public class SocketService {
     }
 
     public void setAlmostWon(String room, SocketIOClient senderClient) {
-        log.info("Setting almost won test state in room {}", room);
+        String roomId = RoomIdGenerator.normalize(room);
+        log.info("Setting almost won test state in room {}", roomId);
 
-        if (room == null || room.isBlank()) {
+        if (roomId == null || roomId.isEmpty()) {
             log.warn("Set almost won requested with missing room ID");
             senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
             return;
         }
 
-        Object lock = roomService.getRoomLock(room);
+        Object lock = roomService.getRoomLock(roomId);
         synchronized (lock) {
-            Room roomObj = roomService.getRoom(room);
+            Room roomObj = roomService.getRoom(roomId);
             if (roomObj == null) {
-                log.warn("Room {} does not exist", room);
+                log.warn("Room {} does not exist", roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
                 return;
             }
 
             if (!isPlayerInRoom(roomObj, senderClient)) {
-                log.warn("Player {} is not in room {}", senderClient.getSessionId(), room);
+                log.warn("Player {} is not in room {}", senderClient.getSessionId(), roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "You are not in this room"));
                 return;
             }
 
             if (!isActivePlay(roomObj)) {
-                log.warn("Room {} is not in active play. Status: {}", room, roomObj.getStatus());
+                log.warn("Room {} is not in active play. Status: {}", roomId, roomObj.getStatus());
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Game is not in progress"));
                 return;
             }
 
             UltimateTicTacToe game = roomObj.getGame();
             if (game == null) {
-                log.error("Game instance not found for room {}", room);
+                log.error("Game instance not found for room {}", roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Game instance not found"));
                 return;
             }
 
-            roomService.cancelPendingAiMove(room);
+            roomService.cancelPendingAiMove(roomId);
             State nearWinState = game.setAlmostWonTestState();
             roomService.saveRoom(roomObj);
 
-            for (SocketIOClient client : server.getRoomOperations(room).getClients()) {
+            for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
                 client.sendEvent("state_update", new StateMessage(nearWinState));
             }
 
