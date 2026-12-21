@@ -5,7 +5,6 @@ import org.springframework.stereotype.Service;
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
 import com.uttt.utttapi.game.UltimateTicTacToe;
-import com.uttt.utttapi.game.state.BoardState;
 import com.uttt.utttapi.game.state.State;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
@@ -80,14 +79,11 @@ public class SocketService {
                 return;
             }
 
-            State currentState = game.getState();
-            int previousHistorySize = currentState.getHistory().size();
-            BoardState currentBoardState = currentState.getHistory().getLast();
             String playerRole = roomObj.getPlayerRole(senderClient);
             boolean isPlayerX = "X".equals(playerRole);
 
             // Check if it's the correct player's turn
-            if (currentBoardState.getXIsNext() != isPlayerX) {
+            if (game.isXNext() != isPlayerX) {
                 log.warn("Not {}'s turn in room {}", playerRole, roomId);
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Not your turn"));
                 return;
@@ -105,9 +101,7 @@ public class SocketService {
             try {
                 roomService.saveRoom(roomObj);
             } catch (Exception ex) {
-                if (returnState.getHistory().size() > previousHistorySize) {
-                    returnState.getHistory().removeLast();
-                }
+                game.undoLastMove();
                 roomObj.setGameResult(null);
                 roomObj.setStatus(RoomStatus.IN_PROGRESS);
                 log.error("Failed to persist move {} {} in room {}; rolled back in-memory state",

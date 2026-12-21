@@ -4,122 +4,261 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
+import java.util.Objects;
+import java.util.Optional;
 
-import com.uttt.utttapi.game.state.*;;
+import com.uttt.utttapi.game.state.BoardState;
+import com.uttt.utttapi.game.state.State;
+import com.uttt.utttapi.room.GameResult;
 
 public class UltimateTicTacToe {
-    State state;
+
+    private CompactBoard initialBoard;
+    private CompactBoard currentBoard;
+    private BoardState customInitialBoardState;
+    private final List<int[]> moves = new ArrayList<>();
+    private final List<Integer> undoTokens = new ArrayList<>();
+    private List<BoardState> legacyHistory;
+    private State cachedState;
 
     public UltimateTicTacToe() {
-        this.state = new State();
-        this.state.setHistory(initialBoard());
+        resetToInitial();
     }
 
     public UltimateTicTacToe(State persistedState) {
-        this.state = persistedState;
+        replaceState(persistedState);
+    }
+
+    private UltimateTicTacToe(CompactBoard initialBoard, BoardState customInitialBoardState) {
+        this.initialBoard = initialBoard;
+        this.currentBoard = initialBoard.copy();
+        this.customInitialBoardState = customInitialBoardState;
+    }
+
+    /**
+     * Reconstructs a game directly from a compact v2 move log without materializing full
+     * {@link BoardState} history snapshots until {@link #getState()} is requested.
+     */
+    public static UltimateTicTacToe fromCompactMoves(BoardState customInitial, List<int[]> persistedMoves) {
+        CompactBoard start = customInitial == null
+                ? new CompactBoard()
+                : CompactBoard.fromBoardState(customInitial);
+        BoardState normalizedCustomInitial = (customInitial == null || start.isInitial())
+                ? null
+                : copyBoardState(customInitial);
+        UltimateTicTacToe game = new UltimateTicTacToe(start, normalizedCustomInitial);
+
+        if (persistedMoves != null) {
+            for (int[] move : persistedMoves) {
+                if (move == null || move.length != 2) {
+                    throw new IllegalStateException("Malformed persisted move entry in game_state");
+                }
+                int squareIndex = move[0];
+                int boardIndex = move[1];
+                if (!game.currentBoard.isLegalMove(boardIndex, squareIndex)) {
+                    throw new IllegalStateException(
+                            "Failed to replay persisted move [" + squareIndex + ", " + boardIndex + "]");
+                }
+                int undoToken = game.currentBoard.applyMove(boardIndex, squareIndex);
+                game.moves.add(new int[] { squareIndex, boardIndex });
+                game.undoTokens.add(undoToken);
+            }
+        }
+        return game;
     }
 
     public void replaceState(State newState) {
-        this.state = newState;
+        if (newState == null || newState.getHistory() == null || newState.getHistory().isEmpty()) {
+            resetToInitial();
+            return;
+        }
+
+        List<BoardState> history = newState.getHistory();
+        BoardState first = history.get(0);
+        if (first == null || first.getSquares() == null || first.getBigSquares() == null) {
+            adoptLegacyHistory(history);
+            return;
+        }
+
+        CompactBoard start = CompactBoard.fromBoardState(first);
+        if (!first.equals(start.toBoardState())) {
+            adoptLegacyHistory(history);
+            return;
+        }
+
+        CompactBoard replay = start.copy();
+        List<int[]> extractedMoves = new ArrayList<>(Math.max(0, history.size() - 1));
+        List<Integer> extractedTokens = new ArrayList<>(Math.max(0, history.size() - 1));
+
+        for (int i = 1; i < history.size(); i++) {
+            BoardState prev = history.get(i - 1);
+            BoardState curr = history.get(i);
+            int[] move = diffSingleMove(prev, curr);
+            if (move == null || !replay.isLegalMove(move[1], move[0])) {
+                adoptLegacyHistory(history);
+                return;
+            }
+            int undoToken = replay.applyMove(move[1], move[0]);
+            if (!curr.equals(replay.toBoardState())) {
+                adoptLegacyHistory(history);
+                return;
+            }
+            extractedMoves.add(move);
+            extractedTokens.add(undoToken);
+        }
+
+        this.initialBoard = start;
+        this.currentBoard = replay;
+        this.customInitialBoardState = start.isInitial() ? null : copyBoardState(first);
+        this.moves.clear();
+        this.moves.addAll(extractedMoves);
+        this.undoTokens.clear();
+        this.undoTokens.addAll(extractedTokens);
+        this.legacyHistory = null;
+        this.cachedState = null;
     }
 
     public State getState() {
-        return this.state;
+        if (this.cachedState != null) {
+            return this.cachedState;
+        }
+        State materialized = new State();
+        if (this.legacyHistory != null) {
+            materialized.setHistory(copyHistory(this.legacyHistory));
+        } else {
+            List<BoardState> history = new ArrayList<>(this.moves.size() + 1);
+            CompactBoard replay = this.initialBoard.copy();
+            history.add(this.customInitialBoardState != null
+                    ? copyBoardState(this.customInitialBoardState)
+                    : replay.toBoardState());
+            for (int[] move : this.moves) {
+                replay.applyMove(move[1], move[0]);
+                history.add(replay.toBoardState());
+            }
+            materialized.setHistory(history);
+        }
+        this.cachedState = materialized;
+        return materialized;
     }
 
     public State setAlmostWonTestState() {
         BoardState presetState = new BoardState();
         presetState.setSquares(buildAlmostWonSquares());
         presetState.setBigSquares(new ArrayList<>(Arrays.asList(null, null, null, "X", null, "O", "X", null, "O")));
-        presetState.setAvailableBoard(4);
+        presetState.setAvailableBoard(CompactBoard.FREE_BOARD);
         presetState.setXIsNext(false);
-        this.state.setHistory(new ArrayList<>(List.of(presetState)));
-        return this.state;
+
+        CompactBoard presetCompact = CompactBoard.fromBoardState(presetState);
+        this.initialBoard = presetCompact;
+        this.currentBoard = presetCompact.copy();
+        this.customInitialBoardState = copyBoardState(presetState);
+        this.moves.clear();
+        this.undoTokens.clear();
+        this.legacyHistory = null;
+        this.cachedState = null;
+        return getState();
     }
 
-    // TODO: Need to be able to confirm if the move is legal
     // Index: left -> right, top -> bottom
     public State makeMove(int squareIndex, int boardIndex) {
-        BoardState currentBoardState = this.state.getHistory().getLast();
-
-        if (squareIndex < 0 || squareIndex > 8 || boardIndex < 0 || boardIndex > 8) {
+        if (!this.currentBoard.isLegalMove(boardIndex, squareIndex)) {
             return null;
         }
 
-        // Check if the move was valid and return null if not
-        if(currentBoardState.getAvailableBoard() != 4 && currentBoardState.getAvailableBoard() != boardIndex) {
-            return null;
+        int undoToken = this.currentBoard.applyMove(boardIndex, squareIndex);
+        this.moves.add(new int[] { squareIndex, boardIndex });
+        this.undoTokens.add(undoToken);
+
+        if (this.legacyHistory != null) {
+            BoardState nextBoard = this.currentBoard.toBoardState();
+            this.legacyHistory.add(nextBoard);
+            if (this.cachedState != null) {
+                this.cachedState.getHistory().add(copyBoardState(nextBoard));
+            }
+        } else if (this.cachedState != null) {
+            this.cachedState.getHistory().add(this.currentBoard.toBoardState());
         }
 
-        // use stream to create a mutable copy of the list
-        List<List<String>> newSquares = currentBoardState.getSquares().stream()
-            .map(squares -> {
-                    List<String> squaresCopy = new ArrayList<>(squares);
-                    return squaresCopy;
-                }
-            )
-            .toList();
-        List<String> newBigSquares = new ArrayList<>(currentBoardState.getBigSquares());
-        // Available board for the next move is based on the square clicked on the previous move except when a board is won or a center square is clicked
-        // board 4 (the center of the 3x3 grid) indicates that any board is allowed to be played
-        int newAvailableBoard = squareIndex;
+        return getState();
+    }
 
-        // Check if the move being made is legal: If board 4 is available then all boards are available, otherwise only the available boards are available
-        // bigSquares is equivalent to board in this context
-        boolean bigSquareInactive = !(currentBoardState.getAvailableBoard() == 4) && !(currentBoardState.getAvailableBoard()  == boardIndex);
-
-        if (newBigSquares.get(boardIndex) != null || calculateWinner(newBigSquares) != null || newSquares.get(boardIndex).get(squareIndex) != null || bigSquareInactive) {
-            return null;
+    /**
+     * Reverts the most recently applied move in O(1) time (used for persistence rollback).
+     */
+    public boolean undoLastMove() {
+        if (this.moves.isEmpty()) {
+            return false;
         }
-        
-        //Set square as clicked
-        String currPlayer = currentPlayer();
-        newSquares.get(boardIndex).set(squareIndex, currPlayer);
+        int[] lastMove = this.moves.removeLast();
+        int undoToken = this.undoTokens.removeLast();
+        this.currentBoard.undoMove(lastMove[1], lastMove[0], undoToken);
 
-        if(calculateWinner(newSquares.get(boardIndex)) != null) {
-            newBigSquares.set(boardIndex, currentPlayer());
-            newAvailableBoard = 4;
-        } 
-        else if (isTied(newSquares.get(boardIndex))) {
-            newBigSquares.set(boardIndex, "/");
-        } 
-        
-        // If board corresponding to boardIndex has been completed, then player can play anywhere
-        if(newBigSquares.get(squareIndex) != null) {
-            newAvailableBoard = 4;
+        if (this.legacyHistory != null && this.legacyHistory.size() > 1) {
+            this.legacyHistory.removeLast();
         }
+        if (this.cachedState != null && this.cachedState.getHistory().size() > 1) {
+            this.cachedState.getHistory().removeLast();
+        }
+        return true;
+    }
 
-        // Update xIsNext for the next turn
-        Boolean nextXIsNext = !currentBoardState.getXIsNext();
+    public boolean isXNext() {
+        return this.currentBoard.xIsNext();
+    }
 
-        this.state.getHistory()
-            .add(new BoardState(newSquares, newBigSquares, newAvailableBoard, nextXIsNext));
-        // TODO: Test the game logic 
-        // Refactor: Be less reliant on nulls
-        return this.state;
+    public int getHistorySize() {
+        return this.legacyHistory != null ? this.legacyHistory.size() : this.moves.size() + 1;
+    }
 
+    public CompactBoard snapshotCompactBoard() {
+        return this.currentBoard.copy();
+    }
+
+    public Optional<GameResult> resolveOutcome() {
+        return Optional.ofNullable(this.currentBoard.getOutcome());
+    }
+
+    public boolean hasLegacyHistory() {
+        return this.legacyHistory != null;
+    }
+
+    public BoardState getCustomInitialBoardStateCopy() {
+        return this.customInitialBoardState != null ? copyBoardState(this.customInitialBoardState) : null;
+    }
+
+    public List<int[]> getMovesCopy() {
+        List<int[]> copy = new ArrayList<>(this.moves.size());
+        for (int[] move : this.moves) {
+            copy.add(new int[] { move[0], move[1] });
+        }
+        return copy;
     }
 
     public static BoardState createInitialBoardState() {
-        BoardState initialState = new BoardState();
-        initialState.setAvailableBoard(4);
-        initialState.setBigSquares(new ArrayList<>(Collections.nCopies(9, null)));
-        List<List<String>> squares = new ArrayList<>(9);
-        for (int i = 0; i < 9; i++) {
-            squares.add(new ArrayList<>(Collections.nCopies(9, null)));
-        }
-        initialState.setSquares(squares);
-        initialState.setXIsNext(true);
-        return initialState;
+        return new CompactBoard().toBoardState();
     }
 
-    private List<BoardState> initialBoard() {
-        List<BoardState> initialHistory = new ArrayList<>();
-        initialHistory.add(createInitialBoardState());
-        return initialHistory;
+    private void resetToInitial() {
+        this.initialBoard = new CompactBoard();
+        this.currentBoard = new CompactBoard();
+        this.customInitialBoardState = null;
+        this.moves.clear();
+        this.undoTokens.clear();
+        this.legacyHistory = null;
+        this.cachedState = null;
     }
 
-    private List<List<String>> buildAlmostWonSquares() {
+    private void adoptLegacyHistory(List<BoardState> history) {
+        this.legacyHistory = copyHistory(history);
+        this.initialBoard = CompactBoard.fromBoardState(history.get(0));
+        this.currentBoard = CompactBoard.fromBoardState(history.getLast());
+        this.customInitialBoardState = null;
+        this.moves.clear();
+        this.undoTokens.clear();
+        this.cachedState = null;
+    }
+
+    private static List<List<String>> buildAlmostWonSquares() {
         List<List<String>> squares = new ArrayList<>();
         squares.add(new ArrayList<>(Arrays.asList("X", null, null, null, "X", null, null, null, null)));
         squares.add(new ArrayList<>(Collections.nCopies(9, null)));
@@ -133,56 +272,64 @@ public class UltimateTicTacToe {
         return squares;
     }
 
-    // Passes in a list of squares and returns the string "X" or "O" if there is a winner and null if there is no winner
-    private String calculateWinner(List<String> squares) {
-        List<List<Integer>> lines = List.of(
-            List.of(0, 1, 2),
-            List.of(3, 4, 5),
-            List.of(6, 7, 8),
-            List.of(0, 3, 6),
-            List.of(1, 4, 7),
-            List.of(2, 5, 8),
-            List.of(0, 4, 8),
-            List.of(2, 4, 6)
-        );
+    /**
+     * Finds the single newly placed cell {@code [squareIndex, boardIndex]} between consecutive boards.
+     * Returns {@code null} if the diff is not a single placement.
+     */
+    public static int[] diffSingleMove(BoardState prev, BoardState curr) {
+        if (prev == null || curr == null || prev.getSquares() == null || curr.getSquares() == null) {
+            return null;
+        }
+        List<List<String>> prevSquares = prev.getSquares();
+        List<List<String>> currSquares = curr.getSquares();
+        if (prevSquares.size() != 9 || currSquares.size() != 9) {
+            return null;
+        }
 
-        for(String player: List.of("X", "O")) {
-            List<String> fixedSquares = new ArrayList<>(squares);
-
-            // Tied bigSquares work for both players
-            for(int k = 0; k < fixedSquares.size(); k++) {
-                if(fixedSquares.get(k) != null && fixedSquares.get(k).equals("/"))
-                    fixedSquares.set(k, player);
+        int foundBoard = -1;
+        int foundSquare = -1;
+        for (int b = 0; b < 9; b++) {
+            List<String> prevBoard = prevSquares.get(b);
+            List<String> currBoard = currSquares.get(b);
+            if (prevBoard == null || currBoard == null || prevBoard.size() != 9 || currBoard.size() != 9) {
+                return null;
             }
-
-            // Check all lines to see if there is a winner            
-            for(List<Integer> line: lines) {
-                String firstSquare = fixedSquares.get(line.get(0));
-                String secondSquare = fixedSquares.get(line.get(1));
-                String thirdSquare = fixedSquares.get(line.get(2));
-
-                if(firstSquare != null && firstSquare.equals(secondSquare) && secondSquare.equals(thirdSquare)) {
-                    return firstSquare;
+            for (int s = 0; s < 9; s++) {
+                String before = prevBoard.get(s);
+                String after = currBoard.get(s);
+                if (!Objects.equals(before, after)) {
+                    if (before != null || after == null || foundBoard != -1) {
+                        return null;
+                    }
+                    foundBoard = b;
+                    foundSquare = s;
                 }
-                
             }
         }
-        return null;
+
+        return foundBoard >= 0 ? new int[] { foundSquare, foundBoard } : null;
     }
 
-    private String currentPlayer() {
-        BoardState currentBoardState = this.state.getHistory().getLast();
-        return currentBoardState.getXIsNext() ? "X" : "O";
+    public static List<BoardState> copyHistory(List<BoardState> history) {
+        List<BoardState> copy = new ArrayList<>(history.size());
+        for (BoardState bs : history) {
+            copy.add(copyBoardState(bs));
+        }
+        return copy;
     }
 
-    
-    // Takes in a list of squares and returns true if there is a tie and false if there is not
-    private boolean isTied(List<String> squares) {
-        for (String square : squares) {
-            if (square == null) {
-                return false;
+    public static BoardState copyBoardState(BoardState src) {
+        if (src == null) {
+            return null;
+        }
+        List<List<String>> squaresCopy = null;
+        if (src.getSquares() != null) {
+            squaresCopy = new ArrayList<>(src.getSquares().size());
+            for (List<String> board : src.getSquares()) {
+                squaresCopy.add(board != null ? new ArrayList<>(board) : null);
             }
         }
-        return true;
+        List<String> bigSquaresCopy = src.getBigSquares() != null ? new ArrayList<>(src.getBigSquares()) : null;
+        return new BoardState(squaresCopy, bigSquaresCopy, src.getAvailableBoard(), src.getXIsNext());
     }
 }

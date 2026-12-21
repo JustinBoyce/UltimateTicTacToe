@@ -39,9 +39,13 @@ public class Room {
     }
 
     public Room(String roomId, Long dbId, State persistedState) {
+        this(roomId, dbId, new UltimateTicTacToe(persistedState));
+    }
+
+    public Room(String roomId, Long dbId, UltimateTicTacToe game) {
         this.roomId = roomId;
         this.dbId = dbId;
-        this.game = new UltimateTicTacToe(persistedState);
+        this.game = game != null ? game : new UltimateTicTacToe();
         this.createdAt = Instant.now();
         this.lastActivity = Instant.now();
     }
@@ -58,11 +62,10 @@ public class Room {
     }
 
     public boolean isAiTurn() {
-        if (!isAiGame() || aiRole == null || game == null || game.getState() == null
-                || game.getState().getHistory() == null || game.getState().getHistory().isEmpty()) {
+        if (!isAiGame() || aiRole == null || game == null) {
             return false;
         }
-        boolean xIsNext = Boolean.TRUE.equals(game.getState().getHistory().getLast().getXIsNext());
+        boolean xIsNext = game.isXNext();
         return "X".equals(aiRole) ? xIsNext : !xIsNext;
     }
 

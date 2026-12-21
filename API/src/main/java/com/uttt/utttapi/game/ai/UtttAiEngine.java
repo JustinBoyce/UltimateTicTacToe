@@ -3,6 +3,7 @@ package com.uttt.utttapi.game.ai;
 import java.util.Random;
 import java.util.concurrent.ThreadLocalRandom;
 
+import com.uttt.utttapi.game.CompactBoard;
 import com.uttt.utttapi.game.state.BoardState;
 import com.uttt.utttapi.room.GameResult;
 

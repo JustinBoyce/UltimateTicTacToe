@@ -135,7 +135,7 @@ async function ensureApi(skipStart, logDir) {
   const outFd = fs.openSync(logPath, 'w');
   const apiDir = path.join(REPO_ROOT, 'API');
   const cmd = IS_WIN
-    ? 'mvnw.cmd spring-boot:run -Dspring-boot.run.profiles=local'
+    ? `"${path.join(apiDir, 'mvnw.cmd')}" spring-boot:run -Dspring-boot.run.profiles=local`
     : './mvnw spring-boot:run -Dspring-boot.run.profiles=local';
 
   const child = spawn(cmd, {

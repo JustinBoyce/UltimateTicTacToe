@@ -21,12 +21,11 @@ import org.springframework.stereotype.Service;
 
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
+import com.uttt.utttapi.game.CompactBoard;
 import com.uttt.utttapi.game.GameOutcomeResolver;
 import com.uttt.utttapi.game.UltimateTicTacToe;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.ai.AiMove;
-import com.uttt.utttapi.game.ai.CompactBoard;
-import com.uttt.utttapi.game.state.BoardState;
 import com.uttt.utttapi.game.state.State;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
@@ -240,10 +239,9 @@ public class RoomService {
         if (!room.isAiTurn()) {
             return;
         }
-        State state = room.getGame().getState();
-        int expectedHistorySize = state.getHistory().size();
-        BoardState latestBoard = state.getHistory().getLast();
-        CompactBoard snapshot = CompactBoard.fromBoardState(latestBoard);
+        UltimateTicTacToe game = room.getGame();
+        int expectedHistorySize = game.getHistorySize();
+        CompactBoard snapshot = game.snapshotCompactBoard();
         String roomId = room.getRoomId();
         AiDifficulty difficulty = room.getAiDifficulty();
 
@@ -265,8 +263,7 @@ public class RoomService {
                 return;
             }
             UltimateTicTacToe game = room.getGame();
-            if (game == null || game.getState() == null
-                    || game.getState().getHistory().size() != expectedHistorySize) {
+            if (game == null || game.getHistorySize() != expectedHistorySize) {
                 return;
             }
             if (!room.isAiTurn()) {
@@ -282,9 +279,7 @@ public class RoomService {
             try {
                 saveRoom(room);
             } catch (Exception ex) {
-                if (updatedState.getHistory().size() > expectedHistorySize) {
-                    updatedState.getHistory().removeLast();
-                }
+                game.undoLastMove();
                 room.setGameResult(null);
                 room.setStatus(RoomStatus.IN_PROGRESS);
                 log.error("Failed to persist AI move {} for room {}; rolled back in-memory state",
@@ -405,7 +400,7 @@ public class RoomService {
         if (room == null || room.getDbId() == null) {
             return;
         }
-        GameOutcomeResolver.resolveOutcome(room.getGame().getState()).ifPresent(outcome -> {
+        GameOutcomeResolver.resolveOutcome(room.getGame()).ifPresent(outcome -> {
             room.setGameResult(outcome);
             room.setStatus(RoomStatus.ENDED);
         });

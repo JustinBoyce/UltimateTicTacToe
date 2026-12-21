@@ -12,6 +12,7 @@ import java.util.Random;
 
 import org.junit.jupiter.api.Test;
 
+import com.uttt.utttapi.game.CompactBoard;
 import com.uttt.utttapi.game.state.BoardState;
 import com.uttt.utttapi.room.GameResult;
 

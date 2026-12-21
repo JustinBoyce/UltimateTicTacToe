@@ -15,9 +15,9 @@ import java.util.function.Consumer;
 
 import org.springframework.stereotype.Service;
 
+import com.uttt.utttapi.game.CompactBoard;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.ai.AiMove;
-import com.uttt.utttapi.game.ai.CompactBoard;
 import com.uttt.utttapi.game.ai.UtttAiEngine;
 
 import jakarta.annotation.PreDestroy;

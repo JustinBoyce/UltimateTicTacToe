@@ -72,7 +72,7 @@ public class RoomPersistenceService {
                                 room.getGameMode() != null ? room.getGameMode() : GameMode.PVP,
                                 room.getAiDifficulty(),
                                 room.getAiRole(),
-                                GameStateCodec.encode(room.getGame().getState()),
+                                GameStateCodec.encode(room.getGame()),
                                 room.getPlayerXToken(),
                                 room.getPlayerOToken(),
                                 room.getDisconnectedPlayerToken(),

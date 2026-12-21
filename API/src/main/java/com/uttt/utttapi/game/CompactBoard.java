@@ -1,5 +1,7 @@
-package com.uttt.utttapi.game.ai;
+package com.uttt.utttapi.game;
 
+import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
@@ -7,7 +9,7 @@ import com.uttt.utttapi.game.state.BoardState;
 import com.uttt.utttapi.room.GameResult;
 
 /**
- * Lightweight bitmask-backed Ultimate Tic Tac Toe board matching the server's exact house rules:
+ * Lightweight bitmask-backed Ultimate Tic Tac Toe board implementing the server's canonical house rules:
  * <ul>
  *   <li>{@code availableBoard == 4} permits playing on any unfinished sub-board (including board 4).</li>
  *   <li>Winning a sub-board sets {@code availableBoard = 4} (free move for the next player).</li>
@@ -53,14 +55,14 @@ public final class CompactBoard {
         ZOBRIST_X_TURN = rng.nextLong();
     }
 
-    final int[] xMask = new int[9];
-    final int[] oMask = new int[9];
-    int bigX;
-    int bigO;
-    int bigDraw;
-    int availableBoard;
-    boolean xIsNext;
-    long hash;
+    private final int[] xMask = new int[9];
+    private final int[] oMask = new int[9];
+    private int bigX;
+    private int bigO;
+    private int bigDraw;
+    private int availableBoard;
+    private boolean xIsNext;
+    private long hash;
 
     public CompactBoard() {
         this.availableBoard = FREE_BOARD;
@@ -83,43 +85,89 @@ public final class CompactBoard {
 
     public static CompactBoard fromBoardState(BoardState state) {
         CompactBoard board = new CompactBoard();
+        if (state == null) {
+            return board;
+        }
         List<List<String>> squares = state.getSquares();
-        for (int b = 0; b < 9; b++) {
-            int xm = 0;
-            int om = 0;
-            List<String> sub = squares.get(b);
-            for (int s = 0; s < 9; s++) {
-                String val = sub.get(s);
-                if ("X".equals(val)) {
-                    xm |= (1 << s);
-                } else if ("O".equals(val)) {
-                    om |= (1 << s);
+        if (squares != null) {
+            int boardCount = Math.min(9, squares.size());
+            for (int b = 0; b < boardCount; b++) {
+                int xm = 0;
+                int om = 0;
+                List<String> sub = squares.get(b);
+                if (sub != null) {
+                    int squareCount = Math.min(9, sub.size());
+                    for (int s = 0; s < squareCount; s++) {
+                        String val = sub.get(s);
+                        if ("X".equals(val)) {
+                            xm |= (1 << s);
+                        } else if ("O".equals(val)) {
+                            om |= (1 << s);
+                        }
+                    }
                 }
+                board.xMask[b] = xm;
+                board.oMask[b] = om;
             }
-            board.xMask[b] = xm;
-            board.oMask[b] = om;
         }
         int bx = 0;
         int bo = 0;
         int bd = 0;
         List<String> bigSquares = state.getBigSquares();
-        for (int b = 0; b < 9; b++) {
-            String val = bigSquares.get(b);
-            if ("X".equals(val)) {
-                bx |= (1 << b);
-            } else if ("O".equals(val)) {
-                bo |= (1 << b);
-            } else if ("/".equals(val)) {
-                bd |= (1 << b);
+        if (bigSquares != null) {
+            int bigCount = Math.min(9, bigSquares.size());
+            for (int b = 0; b < bigCount; b++) {
+                String val = bigSquares.get(b);
+                if ("X".equals(val)) {
+                    bx |= (1 << b);
+                } else if ("O".equals(val)) {
+                    bo |= (1 << b);
+                } else if ("/".equals(val)) {
+                    bd |= (1 << b);
+                }
             }
         }
         board.bigX = bx;
         board.bigO = bo;
         board.bigDraw = bd;
-        board.availableBoard = state.getAvailableBoard();
+        int avail = state.getAvailableBoard();
+        board.availableBoard = (avail >= 0 && avail <= 8) ? avail : FREE_BOARD;
         board.xIsNext = Boolean.TRUE.equals(state.getXIsNext());
         board.hash = board.computeHash();
         return board;
+    }
+
+    public BoardState toBoardState() {
+        List<List<String>> squares = new ArrayList<>(9);
+        List<String> bigSquares = new ArrayList<>(9);
+        for (int b = 0; b < 9; b++) {
+            int xm = xMask[b];
+            int om = oMask[b];
+            List<String> sub = new ArrayList<>(9);
+            for (int s = 0; s < 9; s++) {
+                int sBit = 1 << s;
+                if ((xm & sBit) != 0) {
+                    sub.add("X");
+                } else if ((om & sBit) != 0) {
+                    sub.add("O");
+                } else {
+                    sub.add(null);
+                }
+            }
+            squares.add(sub);
+
+            int bBit = 1 << b;
+            if ((bigX & bBit) != 0) {
+                bigSquares.add("X");
+            } else if ((bigO & bBit) != 0) {
+                bigSquares.add("O");
+            } else if ((bigDraw & bBit) != 0) {
+                bigSquares.add("/");
+            } else {
+                bigSquares.add(null);
+            }
+        }
+        return new BoardState(squares, bigSquares, availableBoard, xIsNext);
     }
 
     private long computeHash() {
@@ -159,6 +207,26 @@ public final class CompactBoard {
         return false;
     }
 
+    public int xMask(int boardIndex) {
+        return xMask[boardIndex];
+    }
+
+    public int oMask(int boardIndex) {
+        return oMask[boardIndex];
+    }
+
+    public int bigX() {
+        return bigX;
+    }
+
+    public int bigO() {
+        return bigO;
+    }
+
+    public int bigDraw() {
+        return bigDraw;
+    }
+
     public int bigClosed() {
         return bigX | bigO | bigDraw;
     }
@@ -175,20 +243,97 @@ public final class CompactBoard {
         return hash;
     }
 
+    public boolean isInitial() {
+        if (availableBoard != FREE_BOARD || !xIsNext || bigX != 0 || bigO != 0 || bigDraw != 0) {
+            return false;
+        }
+        for (int b = 0; b < 9; b++) {
+            if (xMask[b] != 0 || oMask[b] != 0) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    public boolean samePosition(CompactBoard other) {
+        if (this == other) {
+            return true;
+        }
+        if (other == null) {
+            return false;
+        }
+        return this.availableBoard == other.availableBoard
+                && this.xIsNext == other.xIsNext
+                && this.bigX == other.bigX
+                && this.bigO == other.bigO
+                && this.bigDraw == other.bigDraw
+                && Arrays.equals(this.xMask, other.xMask)
+                && Arrays.equals(this.oMask, other.oMask);
+    }
+
     /**
-     * Checks meta-board outcome. Checks X before O to match {@code UltimateTicTacToe} and {@code GameOutcomeResolver}.
+     * Checks meta-board outcome from bitmasks. Checks X before O to preserve house-rule tie-breaking.
      */
-    public GameResult getOutcome() {
+    public static GameResult resolveMetaOutcome(int bigX, int bigO, int bigDraw) {
         if (hasWin(bigX | bigDraw)) {
             return GameResult.X_WIN;
         }
         if (hasWin(bigO | bigDraw)) {
             return GameResult.O_WIN;
         }
-        if (bigClosed() == FULL_MASK) {
+        if ((bigX | bigO | bigDraw) == FULL_MASK) {
             return GameResult.DRAW;
         }
         return null;
+    }
+
+    /**
+     * Checks meta-board outcome from a {@code bigSquares} list (tolerating null or short lists).
+     */
+    public static GameResult resolveMetaOutcome(List<String> bigSquares) {
+        if (bigSquares == null || bigSquares.size() < 9) {
+            return null;
+        }
+        int bx = 0;
+        int bo = 0;
+        int bd = 0;
+        for (int b = 0; b < 9; b++) {
+            String val = bigSquares.get(b);
+            if ("X".equals(val)) {
+                bx |= (1 << b);
+            } else if ("O".equals(val)) {
+                bo |= (1 << b);
+            } else if ("/".equals(val)) {
+                bd |= (1 << b);
+            }
+        }
+        return resolveMetaOutcome(bx, bo, bd);
+    }
+
+    /**
+     * Checks meta-board outcome for this board.
+     */
+    public GameResult getOutcome() {
+        return resolveMetaOutcome(bigX, bigO, bigDraw);
+    }
+
+    /**
+     * Validates whether playing {@code (boardIndex, squareIndex)} is legal under the server's house rules.
+     */
+    public boolean isLegalMove(int boardIndex, int squareIndex) {
+        if (boardIndex < 0 || boardIndex > 8 || squareIndex < 0 || squareIndex > 8) {
+            return false;
+        }
+        if (availableBoard != FREE_BOARD && availableBoard != boardIndex) {
+            return false;
+        }
+        if ((bigClosed() & (1 << boardIndex)) != 0) {
+            return false;
+        }
+        if (getOutcome() != null) {
+            return false;
+        }
+        return ((xMask[boardIndex] | oMask[boardIndex]) & (1 << squareIndex)) == 0;
     }
 
     /**
@@ -241,7 +386,8 @@ public final class CompactBoard {
 
     /**
      * Reversible move application returning a compact undo token.
-     * Caller must pass the exact token to {@link #undoMove(int, int, int)}.
+     * Caller must validate legality beforehand (e.g., via {@link #isLegalMove(int, int)} or
+     * {@link #generateLegalMoves(int[])}) and pass the exact token to {@link #undoMove(int, int, int)}.
      */
     public int applyMove(int boardIndex, int squareIndex) {
         int prevAvail = availableBoard;

@@ -1,11 +1,11 @@
 package com.uttt.utttapi.persistence;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 
 import org.springframework.stereotype.Component;
 
-import com.uttt.utttapi.game.UltimateTicTacToe;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.room.GameMode;
 import com.uttt.utttapi.room.GameResult;
@@ -25,7 +25,7 @@ public class RoomMapper {
         entity.setGameMode(GameMode.PVP);
         entity.setAiDifficulty(null);
         entity.setAiRole(null);
-        entity.setGameState(GameStateCodec.encode(new UltimateTicTacToe().getState()));
+        entity.setGameState(PersistedGameState.compact(null, List.of()));
         entity.setPlayerXToken(playerXToken);
         entity.setPlayerOToken(null);
         entity.setDisconnectedPlayerToken(null);
@@ -51,7 +51,7 @@ public class RoomMapper {
         entity.setGameMode(GameMode.AI);
         entity.setAiDifficulty(aiDifficulty);
         entity.setAiRole(aiRole);
-        entity.setGameState(GameStateCodec.encode(new UltimateTicTacToe().getState()));
+        entity.setGameState(PersistedGameState.compact(null, List.of()));
         entity.setPlayerXToken("X".equals(humanRole) ? humanToken : null);
         entity.setPlayerOToken("O".equals(humanRole) ? humanToken : null);
         entity.setDisconnectedPlayerToken(null);
@@ -69,7 +69,7 @@ public class RoomMapper {
         entity.setGameMode(room.getGameMode() != null ? room.getGameMode() : GameMode.PVP);
         entity.setAiDifficulty(room.getAiDifficulty());
         entity.setAiRole(room.getAiRole());
-        entity.setGameState(GameStateCodec.encode(room.getGame().getState()));
+        entity.setGameState(GameStateCodec.encode(room.getGame()));
         entity.setPlayerXToken(room.getPlayerXToken());
         entity.setPlayerOToken(room.getPlayerOToken());
         entity.setDisconnectedPlayerToken(room.getDisconnectedPlayerToken());
@@ -78,7 +78,7 @@ public class RoomMapper {
     }
 
     public Room toRoom(RoomEntity entity) {
-        Room room = new Room(entity.getRoomId(), entity.getId(), GameStateCodec.decode(entity.getGameState()));
+        Room room = new Room(entity.getRoomId(), entity.getId(), GameStateCodec.decodeToGame(entity.getGameState()));
         room.setVersion(entity.getVersion());
         room.setStatus(entity.getGameStatus() != null ? entity.getGameStatus() : RoomStatus.WAITING_FOR_PLAYER);
         room.setGameResult(entity.getGameResult());

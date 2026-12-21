@@ -114,4 +114,26 @@ class UltimateTicTacToeTest {
         assertEquals("/", next.getBigSquares().get(0));
         assertEquals(8, next.getAvailableBoard());
     }
+
+    @Test
+    void undoLastMoveRevertsBothCompactBoardAndMaterializedHistory() {
+        UltimateTicTacToe game = new UltimateTicTacToe();
+        assertNotNull(game.makeMove(0, 4));
+        assertNotNull(game.makeMove(1, 0));
+        assertEquals(3, game.getHistorySize());
+        assertEquals(3, game.getState().getHistory().size());
+
+        BoardState stateAfterFirstMove = UltimateTicTacToe.copyBoardState(game.getState().getHistory().get(1));
+        assertEquals(true, game.undoLastMove());
+        assertEquals(2, game.getHistorySize());
+        assertEquals(2, game.getState().getHistory().size());
+        assertEquals(stateAfterFirstMove, game.getState().getHistory().getLast());
+        assertEquals(stateAfterFirstMove, game.snapshotCompactBoard().toBoardState());
+        assertEquals(false, game.isXNext());
+
+        // Re-applying a different legal move after undo works cleanly
+        assertNotNull(game.makeMove(2, 0));
+        assertEquals(3, game.getHistorySize());
+        assertEquals(true, game.isXNext());
+    }
 }

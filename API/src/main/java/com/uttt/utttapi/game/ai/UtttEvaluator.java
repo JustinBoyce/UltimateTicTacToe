@@ -1,5 +1,7 @@
 package com.uttt.utttapi.game.ai;
 
+import com.uttt.utttapi.game.CompactBoard;
+
 /**
  * Heuristic evaluator for {@link CompactBoard} tuned to this repository's house rules:
  * <ul>
@@ -32,8 +34,11 @@ public final class UtttEvaluator {
      * Evaluates a non-terminal position from the perspective of {@code board.xIsNext()}.
      */
     public static int evaluate(CompactBoard board) {
-        int xEffectiveBig = board.bigX | board.bigDraw;
-        int oEffectiveBig = board.bigO | board.bigDraw;
+        int bigX = board.bigX();
+        int bigO = board.bigO();
+        int bigDraw = board.bigDraw();
+        int xEffectiveBig = bigX | bigDraw;
+        int oEffectiveBig = bigO | bigDraw;
         int closed = board.bigClosed();
 
         int scoreX = 0;
@@ -42,13 +47,13 @@ public final class UtttEvaluator {
         for (int b = 0; b < 9; b++) {
             int bit = 1 << b;
             int bw = BOARD_WEIGHTS[b];
-            if ((board.bigX & bit) != 0) {
+            if ((bigX & bit) != 0) {
                 scoreX += bw * 10;
-            } else if ((board.bigO & bit) != 0) {
+            } else if ((bigO & bit) != 0) {
                 scoreX -= bw * 10;
-            } else if ((board.bigDraw & bit) == 0) {
+            } else if ((bigDraw & bit) == 0) {
                 // Local sub-board progress, scaled by board importance
-                int local = evaluateSubBoard(board.xMask[b], board.oMask[b]);
+                int local = evaluateSubBoard(board.xMask(b), board.oMask(b));
                 scoreX += (local * bw) / 30;
             }
         }
@@ -57,8 +62,8 @@ public final class UtttEvaluator {
         int xMetaTwoInRow = 0;
         int oMetaTwoInRow = 0;
         for (int winMask : CompactBoard.WIN_MASKS) {
-            boolean xBlocked = (board.bigO & winMask) != 0;
-            boolean oBlocked = (board.bigX & winMask) != 0;
+            boolean xBlocked = (bigO & winMask) != 0;
+            boolean oBlocked = (bigX & winMask) != 0;
 
             if (!xBlocked) {
                 int count = Integer.bitCount(xEffectiveBig & winMask);
@@ -70,7 +75,7 @@ public final class UtttEvaluator {
                         scoreX += 260;
                         int openBoard = Integer.numberOfTrailingZeros(openBit);
                         // Bonus for having threats inside the critical board
-                        scoreX += countTwoInRows(board.xMask[openBoard], board.oMask[openBoard]) * 45;
+                        scoreX += countTwoInRows(board.xMask(openBoard), board.oMask(openBoard)) * 45;
                     }
                 } else if (count == 1) {
                     scoreX += 40;
@@ -85,7 +90,7 @@ public final class UtttEvaluator {
                     if (openBit != 0) {
                         scoreX -= 260;
                         int openBoard = Integer.numberOfTrailingZeros(openBit);
-                        scoreX -= countTwoInRows(board.oMask[openBoard], board.xMask[openBoard]) * 45;
+                        scoreX -= countTwoInRows(board.oMask(openBoard), board.xMask(openBoard)) * 45;
                     }
                 } else if (count == 1) {
                     scoreX -= 40;
@@ -102,22 +107,24 @@ public final class UtttEvaluator {
         }
 
         // 3. Free-move advantage (availableBoard == 4 lets the side to move play anywhere)
-        if (board.availableBoard == CompactBoard.FREE_BOARD) {
+        boolean xIsNext = board.xIsNext();
+        int availableBoard = board.availableBoard();
+        if (availableBoard == CompactBoard.FREE_BOARD) {
             int freeMoveBonus = 55;
-            scoreX += board.xIsNext ? freeMoveBonus : -freeMoveBonus;
+            scoreX += xIsNext ? freeMoveBonus : -freeMoveBonus;
         } else {
             // Slight penalty for being forced into a board where opponent has a local advantage
-            int target = board.availableBoard;
+            int target = availableBoard;
             if ((closed & (1 << target)) == 0) {
-                if (board.xIsNext && countTwoInRows(board.oMask[target], board.xMask[target]) > 0) {
+                if (xIsNext && countTwoInRows(board.oMask(target), board.xMask(target)) > 0) {
                     scoreX -= 25;
-                } else if (!board.xIsNext && countTwoInRows(board.xMask[target], board.oMask[target]) > 0) {
+                } else if (!xIsNext && countTwoInRows(board.xMask(target), board.oMask(target)) > 0) {
                     scoreX += 25;
                 }
             }
         }
 
-        return board.xIsNext ? scoreX : -scoreX;
+        return xIsNext ? scoreX : -scoreX;
     }
 
     private static int evaluateSubBoard(int xMask, int oMask) {

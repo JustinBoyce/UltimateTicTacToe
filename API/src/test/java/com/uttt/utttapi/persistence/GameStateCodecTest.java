@@ -118,4 +118,24 @@ class GameStateCodecTest {
         UltimateTicTacToe resumed = new UltimateTicTacToe(decoded);
         assertNotNull(resumed.makeMove(1, 4));
     }
+
+    @Test
+    void directGameEncodeMatchesStateEncodeAndDecodeToGameRestoresExactState() throws Exception {
+        UltimateTicTacToe game = new UltimateTicTacToe();
+        assertNotNull(game.makeMove(0, 4));
+        assertNotNull(game.makeMove(3, 0));
+        assertNotNull(game.makeMove(4, 3));
+
+        PersistedGameState directEncoded = GameStateCodec.encode(game);
+        PersistedGameState stateEncoded = GameStateCodec.encode(game.getState());
+        assertEquals(
+                objectMapper.writeValueAsString(stateEncoded),
+                objectMapper.writeValueAsString(directEncoded));
+
+        UltimateTicTacToe decodedGame = GameStateCodec.decodeToGame(directEncoded);
+        assertEquals(game.getHistorySize(), decodedGame.getHistorySize());
+        assertEquals(game.isXNext(), decodedGame.isXNext());
+        assertTrue(game.snapshotCompactBoard().samePosition(decodedGame.snapshotCompactBoard()));
+        assertEquals(game.getState(), decodedGame.getState());
+    }
 }

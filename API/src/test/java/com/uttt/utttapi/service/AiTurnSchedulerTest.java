@@ -11,8 +11,8 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import com.uttt.utttapi.game.CompactBoard;
 import com.uttt.utttapi.game.ai.AiDifficulty;
-import com.uttt.utttapi.game.ai.CompactBoard;
 
 class AiTurnSchedulerTest {
 
