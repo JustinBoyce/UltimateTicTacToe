@@ -1,0 +1,21 @@
+{
+  "name": "uttt-perf-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Performance and load test suite for the deployed Ultimate Tic Tac Toe stack (GitHub Pages + Railway Socket.IO + Supabase Postgres)",
+  "scripts": {
+    "perf": "node src/run.mjs",
+    "perf:smoke": "node src/run.mjs --profile smoke",
+    "perf:smoke:ws": "node src/run.mjs --profile smoke --transport websocket",
+    "perf:load": "node src/run.mjs --profile load",
+    "perf:stress": "node src/run.mjs --profile stress",
+    "perf:frontend": "node src/run.mjs --profile smoke --scenarios frontend",
+    "perf:pvp": "node src/run.mjs --profile load --scenarios connect,pvp,reconnect,deep-game",
+    "perf:ai": "node src/run.mjs --profile smoke --scenarios ai",
+    "test": "node --test test/*.test.mjs"
+  },
+  "dependencies": {
+    "socket.io-client": "^4.8.1"
+  }
+}

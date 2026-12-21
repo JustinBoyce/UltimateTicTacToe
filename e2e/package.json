@@ -1,0 +1,17 @@
+{
+  "name": "uttt-e2e-tests",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Generic live multi-user end-to-end browser test suite for Ultimate Tic Tac Toe (local and production)",
+  "scripts": {
+    "e2e": "node src/run.mjs",
+    "e2e:local": "node src/run-local.mjs",
+    "e2e:local:attach": "node src/run.mjs --env local",
+    "e2e:prod": "node src/run.mjs --env prod",
+    "e2e:prod:smoke": "node src/run.mjs --env prod --scenarios multi-user-pvp,reconnect"
+  },
+  "dependencies": {
+    "playwright-core": "^1.52.0"
+  }
+}
