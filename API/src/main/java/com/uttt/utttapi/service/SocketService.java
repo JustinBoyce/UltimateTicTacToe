@@ -1,9 +1,11 @@
 package com.uttt.utttapi.service;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
+import com.uttt.utttapi.config.DebugProperties;
 import com.uttt.utttapi.game.UltimateTicTacToe;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
@@ -19,12 +21,25 @@ import lombok.extern.slf4j.Slf4j;
 @Slf4j
 public class SocketService {
 
+    public static final int MAX_CHAT_MESSAGE_LENGTH = 500;
+
     private final RoomService roomService;
     private final SocketIOServer server;
+    private final boolean almostWonEnabled;
 
     public SocketService(RoomService roomService, SocketIOServer server) {
+        this(roomService, server, true);
+    }
+
+    @Autowired
+    public SocketService(RoomService roomService, SocketIOServer server, DebugProperties debugProperties) {
+        this(roomService, server, debugProperties != null && debugProperties.isAlmostWonEnabled());
+    }
+
+    SocketService(RoomService roomService, SocketIOServer server, boolean almostWonEnabled) {
         this.roomService = roomService;
         this.server = server;
+        this.almostWonEnabled = almostWonEnabled;
     }
 
     public void sendMessage(String room, String eventName, SocketIOClient senderClient, String message) {
@@ -33,6 +48,26 @@ public class SocketService {
             log.warn("Chat message sent with missing room ID from session {}", senderClient.getSessionId());
             senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
             return;
+        }
+
+        if (message == null || message.isBlank()) {
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Chat message cannot be empty"));
+            return;
+        }
+        String trimmedMessage = message.trim();
+        if (trimmedMessage.length() > MAX_CHAT_MESSAGE_LENGTH) {
+            log.warn("Rejected oversized chat message ({} chars) in room {} from session {}",
+                    trimmedMessage.length(), roomId, senderClient.getSessionId());
+            senderClient.sendEvent("error", new Message(MessageType.SERVER,
+                    "Chat message cannot exceed " + MAX_CHAT_MESSAGE_LENGTH + " characters"));
+            return;
+        }
+        for (int idx = 0; idx < trimmedMessage.length(); idx++) {
+            if (Character.isISOControl(trimmedMessage.charAt(idx))) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER,
+                        "Chat message contains invalid control characters"));
+                return;
+            }
         }
 
         Room roomObj = roomService.getRoom(roomId);
@@ -57,7 +92,7 @@ public class SocketService {
         for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
             if (!client.getSessionId().equals(senderClient.getSessionId())) {
                 client.sendEvent(eventName,
-                        new Message(MessageType.SERVER, message, roomId, senderName, senderRole, senderAvatarUrl));
+                        new Message(MessageType.SERVER, trimmedMessage, roomId, senderName, senderRole, senderAvatarUrl));
                 recipients++;
             }
         }
@@ -188,6 +223,13 @@ public class SocketService {
     }
 
     public void setAlmostWon(String room, SocketIOClient senderClient) {
+        if (!almostWonEnabled) {
+            log.warn("Rejected set_almost_won from session {} because debug test state is disabled",
+                    senderClient.getSessionId());
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Debug test state is disabled"));
+            return;
+        }
+
         String roomId = RoomIdGenerator.normalize(room);
         log.info("Setting almost won test state in room {}", roomId);
 

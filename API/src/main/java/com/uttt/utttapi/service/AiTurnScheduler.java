@@ -1,18 +1,23 @@
 package com.uttt.utttapi.service;
 
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 
 import com.uttt.utttapi.game.CompactBoard;
@@ -30,6 +35,7 @@ public class AiTurnScheduler {
     private static final long MIN_MOVE_DELAY_MS = 400L;
     private static final int SEARCH_THREADS = Math.max(2, Math.min(4, Runtime.getRuntime().availableProcessors()));
     private static final int DELIVERY_THREADS = 2;
+    public static final int DEFAULT_MAX_QUEUE_CAPACITY = 64;
 
     private final UtttAiEngine aiEngine = new UtttAiEngine();
     private final Map<String, ScheduledTaskState> activeTasks = new ConcurrentHashMap<>();
@@ -38,12 +44,26 @@ public class AiTurnScheduler {
     private final ScheduledExecutorService deliveryExecutor;
 
     public AiTurnScheduler() {
+        this(DEFAULT_MAX_QUEUE_CAPACITY);
+    }
+
+    @Autowired
+    public AiTurnScheduler(
+            @Value("${uttt.ai.search-queue-capacity:" + DEFAULT_MAX_QUEUE_CAPACITY + "}") int maxQueueCapacity) {
+        int boundedCapacity = Math.max(1, maxQueueCapacity);
         AtomicInteger searchCounter = new AtomicInteger(1);
-        this.searchExecutor = Executors.newFixedThreadPool(SEARCH_THREADS, runnable -> {
-            Thread thread = new Thread(runnable, "uttt-ai-search-" + searchCounter.getAndIncrement());
-            thread.setDaemon(true);
-            return thread;
-        });
+        this.searchExecutor = new ThreadPoolExecutor(
+                SEARCH_THREADS,
+                SEARCH_THREADS,
+                0L,
+                TimeUnit.MILLISECONDS,
+                new ArrayBlockingQueue<>(boundedCapacity),
+                runnable -> {
+                    Thread thread = new Thread(runnable, "uttt-ai-search-" + searchCounter.getAndIncrement());
+                    thread.setDaemon(true);
+                    return thread;
+                },
+                new ThreadPoolExecutor.AbortPolicy());
 
         AtomicInteger deliveryCounter = new AtomicInteger(1);
         this.deliveryExecutor = Executors.newScheduledThreadPool(DELIVERY_THREADS, runnable -> {
@@ -56,14 +76,16 @@ public class AiTurnScheduler {
     /**
      * Computes an AI move off the Socket.IO event loop using an immutable {@link CompactBoard}
      * snapshot and delivers it on a separate delivery executor after enforcing a minimum UX delay.
+     *
+     * @return {@code true} if the move search was accepted into the bounded queue; {@code false} if rejected.
      */
-    public void scheduleAiMove(
+    public boolean scheduleAiMove(
             String roomId,
             CompactBoard boardSnapshot,
             AiDifficulty difficulty,
             Consumer<AiMove> onMoveReady) {
         if (roomId == null) {
-            return;
+            return false;
         }
         ScheduledTaskState state = new ScheduledTaskState(taskIdSeq.incrementAndGet());
         ScheduledTaskState previous = activeTasks.put(roomId, state);
@@ -72,10 +94,18 @@ public class AiTurnScheduler {
         }
         long scheduledAtNanos = System.nanoTime();
 
-        Future<?> searchFuture = searchExecutor.submit(
-                () -> runSearch(roomId, state, boardSnapshot, difficulty, scheduledAtNanos, onMoveReady));
-        if (!state.setSearchFuture(searchFuture)) {
-            searchFuture.cancel(false);
+        try {
+            Future<?> searchFuture = searchExecutor.submit(
+                    () -> runSearch(roomId, state, boardSnapshot, difficulty, scheduledAtNanos, onMoveReady));
+            if (!state.setSearchFuture(searchFuture)) {
+                searchFuture.cancel(false);
+            }
+            return true;
+        } catch (RejectedExecutionException ex) {
+            state.cancel();
+            activeTasks.remove(roomId, state);
+            log.warn("Rejected AI search task for room {} because the AI search queue is full", roomId);
+            return false;
         }
     }
 

@@ -55,10 +55,12 @@ Flyway runs migrations against the Supabase `postgres` database on startup. Defa
 
 | Variable | Purpose |
 |----------|---------|
+| `DATABASE_URL` | **Required** in prod — PostgreSQL JDBC URL with `?sslmode=require` |
 | `DATABASE_PASSWORD` | **Required** in prod — Supabase database password |
-| `DATABASE_URL` | JDBC URL (default: Supabase host with `sslmode=require`) |
-| `DATABASE_USERNAME` | Default `postgres` |
-| `SOCKET_SERVER_ALLOWED_ORIGINS` | Your hosted frontend origin |
+| `DATABASE_USERNAME` | Default `postgres` (or `postgres.<project-ref>` for Supavisor pooler) |
+| `PORT` | Port to bind (auto-set by Railway; falls back to `SOCKET_SERVER_PORT` / `8085`) |
+| `ALLOWED_ORIGINS` | Hosted frontend origin(s), comma-separated (falls back to `SOCKET_SERVER_ALLOWED_ORIGINS`) |
+| `GOOGLE_CLIENT_IDS` | Optional comma-separated Google OAuth Client IDs |
 
 On a deployment platform, set `SPRING_PROFILES_ACTIVE=prod`, `DATABASE_PASSWORD`, and socket/CORS variables in the service configuration—do not upload `.env`.
 

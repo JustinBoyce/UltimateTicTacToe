@@ -57,4 +57,22 @@ class AiTurnSchedulerTest {
         scheduler.scheduleAiMove("ROOM02", board, AiDifficulty.EASY, move -> secondRan.countDown());
         assertTrue(secondRan.await(3, TimeUnit.SECONDS), "Subsequent delivery after exception did not run");
     }
+
+    @Test
+    void boundedQueueRejectsOverflowCleanlyWithoutThrowing() {
+        AiTurnScheduler tinyScheduler = new AiTurnScheduler(1);
+        try {
+            CompactBoard board = new CompactBoard();
+            int rejected = 0;
+            for (int i = 0; i < 20; i++) {
+                boolean accepted = tinyScheduler.scheduleAiMove("OVERFLOW" + i, board, AiDifficulty.HARD, move -> {});
+                if (!accepted) {
+                    rejected++;
+                }
+            }
+            assertTrue(rejected > 0, "Expected bounded AI queue to reject excess concurrent Hard searches");
+        } finally {
+            tinyScheduler.shutdown();
+        }
+    }
 }

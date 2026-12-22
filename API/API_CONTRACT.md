@@ -814,8 +814,11 @@ Runtime settings use [`application.properties`](src/main/resources/application.p
 | `spring.datasource.username` | `DATABASE_USERNAME` | DB user (local default `uttt`; prod default `postgres`) |
 | `spring.datasource.password` | `DATABASE_PASSWORD` | DB password (**required** in prod; no default) |
 | `socket-server.host` | `SOCKET_SERVER_HOST` | Socket.IO bind hostname (e.g. `localhost` for local-only, `0.0.0.0` in production) |
-| `socket-server.port` | `SOCKET_SERVER_PORT` | Listen port (default `8085`) |
-| `socket-server.allowed-origins` | `SOCKET_SERVER_ALLOWED_ORIGINS` | CORS / Socket.IO `Origin` check (single origin, or `*`; comma-separated lists are collapsed to `*` with a warning—prefer one explicit origin in production) |
+| `socket-server.port` | `PORT` / `SOCKET_SERVER_PORT` | Listen port (default `8085`; prod checks `PORT` first) |
+| `socket-server.allowed-origins` | `ALLOWED_ORIGINS` / `SOCKET_SERVER_ALLOWED_ORIGINS` | Explicit CORS / Socket.IO `Origin` allowlist (single or comma-separated origins; validated server-side on every browser handshake; `"null"` is always rejected and `*`/blank fails startup in `prod`) |
+| `socket-server.max-frame-payload-length` | `SOCKET_SERVER_MAX_FRAME_BYTES` | Maximum Socket.IO WebSocket frame size in bytes (default `65536`) |
+| `socket-server.max-http-content-length` | `SOCKET_SERVER_MAX_HTTP_BYTES` | Maximum Socket.IO HTTP polling body size in bytes (default `65536`) |
+| `uttt.ai.search-queue-capacity` | — | Bounded queue capacity for async AI search workers (default `64`) |
 | `uttt.auth.google.client-ids` | `GOOGLE_CLIENT_IDS` | Comma-separated allowlist of public Google OAuth Client IDs (Web, plus future iOS/Android) |
 | `uttt.auth.session-ttl-days` | `AUTH_SESSION_TTL_DAYS` | Sliding TTL in days for backend-managed sessions (default `7`) |
 | `uttt.auth.session-max-lifetime-days` | `AUTH_SESSION_MAX_LIFETIME_DAYS` | Absolute maximum session lifetime in days regardless of sliding refreshes (default `30`) |
@@ -825,6 +828,7 @@ Runtime settings use [`application.properties`](src/main/resources/application.p
 | `uttt.auth.rate-limit.per-ip-per-minute` | `AUTH_RATE_LIMIT_PER_IP` | Per-IP auth event limit per minute (default `60`) |
 | `uttt.auth.trust-forwarded-for` | `AUTH_TRUST_FORWARDED_FOR` | Trust rightmost `X-Forwarded-For` entry from edge reverse proxy (default `false`; `true` in `prod`) |
 | `uttt.auth.dev-login-enabled` | `AUTH_DEV_LOGIN_ENABLED` | Local-only non-prod test login flag (default `false`; startup fails if enabled under `prod`) |
+| `uttt.debug.almost-won-enabled` | `DEBUG_ALMOST_WON_ENABLED` | Local-only `set_almost_won` debug shortcut (default `false`, `true` in `local`; startup fails if enabled under `prod`) |
 | `uttt.stats.include-debug-matches` | `STATS_INCLUDE_DEBUG_MATCHES` | Whether rounds using `set_almost_won` count in W/L/D stats (default `false`) |
 
 **Local development:** run with profile `local` so Vite origins are allowed, e.g. `SPRING_PROFILES_ACTIVE=local` (or `--spring.profiles.active=local`).

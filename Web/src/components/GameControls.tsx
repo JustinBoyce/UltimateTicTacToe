@@ -2,7 +2,7 @@ import { ReactNode } from 'react';
 
 type GameControlsProps = {
   onResetBoard: () => void;
-  onSetAlmostWon: () => void;
+  onSetAlmostWon?: () => void;
   children?: ReactNode;
 };
 
@@ -16,9 +16,11 @@ function GameControls({
       <button onClick={onResetBoard} className="reset-button">
         Reset Board
       </button>
-      <button onClick={onSetAlmostWon} className="test-state-button">
-        Set Almost Won
-      </button>
+      {import.meta.env.DEV && onSetAlmostWon && (
+        <button onClick={onSetAlmostWon} className="test-state-button">
+          Set Almost Won
+        </button>
+      )}
       {children}
     </div>
   );

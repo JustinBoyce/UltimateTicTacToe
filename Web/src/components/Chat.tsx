@@ -9,6 +9,8 @@ interface ChatProps {
   disabled?: boolean;
 }
 
+const MAX_CHAT_MESSAGE_LENGTH = 500;
+
 export default function Chat({ room, onSendMessage, messages, disabled }: ChatProps) {
   const [inputMessage, setInputMessage] = useState<string>('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -22,11 +24,12 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
   }, [messages]);
 
   const handleSend = () => {
-    if (inputMessage.trim()) {
+    const trimmed = inputMessage.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH);
+    if (trimmed) {
       onSendMessage({
         type: 'CLIENT',
         room,
-        message: inputMessage.trim(),
+        message: trimmed,
       });
       setInputMessage('');
     }
@@ -82,6 +85,7 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
           value={inputMessage}
           onChange={(e) => setInputMessage(e.target.value)}
           onKeyPress={handleKeyPress}
+          maxLength={MAX_CHAT_MESSAGE_LENGTH}
           disabled={disabled}
           className="chat-input"
         />

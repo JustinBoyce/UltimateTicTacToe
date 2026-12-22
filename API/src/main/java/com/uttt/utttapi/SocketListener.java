@@ -10,6 +10,7 @@ import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 
 import com.corundumstudio.socketio.AuthTokenResult;
@@ -27,6 +28,7 @@ import com.uttt.utttapi.auth.AuthService;
 import com.uttt.utttapi.auth.AuthUserDto;
 import com.uttt.utttapi.auth.AuthenticatedSocketUser;
 import com.uttt.utttapi.auth.SocketAuthRegistry;
+import com.uttt.utttapi.config.DebugProperties;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.match.AccountSummaryDto;
 import com.uttt.utttapi.match.MatchHistoryService;
@@ -59,6 +61,8 @@ public class SocketListener {
     private static final String ATTR_INITIAL_AUTH_ERROR = "uttt.initialAuthError";
     private static final String ATTR_GOOGLE_NONCE = "uttt.googleNonce";
 
+    private static final String RATE_LIMIT_ERROR_MSG = "Too many requests. Please slow down and try again.";
+
     private final SocketIOServer server;
     private final SocketService socketService;
     private final RoomService roomService;
@@ -66,9 +70,10 @@ public class SocketListener {
     private final SocketAuthRegistry socketAuthRegistry;
     private final MatchHistoryService matchHistoryService;
     private final AuthRateLimiter authRateLimiter;
+    private final DebugProperties debugProperties;
     private final ExecutorService authExecutor;
 
-    public SocketListener(
+    SocketListener(
             SocketIOServer server,
             SocketService socketService,
             RoomService roomService,
@@ -77,6 +82,21 @@ public class SocketListener {
             MatchHistoryService matchHistoryService,
             AuthProperties authProperties,
             AuthRateLimiter authRateLimiter) {
+        this(server, socketService, roomService, authService, socketAuthRegistry,
+                matchHistoryService, authProperties, authRateLimiter, new DebugProperties(false, null));
+    }
+
+    @Autowired
+    public SocketListener(
+            SocketIOServer server,
+            SocketService socketService,
+            RoomService roomService,
+            AuthService authService,
+            SocketAuthRegistry socketAuthRegistry,
+            MatchHistoryService matchHistoryService,
+            AuthProperties authProperties,
+            AuthRateLimiter authRateLimiter,
+            DebugProperties debugProperties) {
         this.server = server;
         this.socketService = socketService;
         this.roomService = roomService;
@@ -84,6 +104,7 @@ public class SocketListener {
         this.socketAuthRegistry = socketAuthRegistry;
         this.matchHistoryService = matchHistoryService;
         this.authRateLimiter = authRateLimiter;
+        this.debugProperties = debugProperties != null ? debugProperties : new DebugProperties(false, null);
         this.authExecutor = new ThreadPoolExecutor(
                 4,
                 4,
@@ -121,7 +142,10 @@ public class SocketListener {
         this.server.addEventListener("send_message", Message.class, onChatReceived());
         this.server.addEventListener("move_made", MoveMade.class, onMoveMade());
         this.server.addEventListener("reset_board", Message.class, onResetBoard());
-        this.server.addEventListener("set_almost_won", Message.class, onSetAlmostWon());
+        if (this.debugProperties.isAlmostWonEnabled()) {
+            log.warn("Debug socket event (set_almost_won) is ENABLED — non-production use only");
+            this.server.addEventListener("set_almost_won", Message.class, onSetAlmostWon());
+        }
         this.server.addEventListener("leave_room", Message.class, onLeaveRoom());
     }
 
@@ -443,47 +467,89 @@ public class SocketListener {
         };
     }
 
-    private DataListener<Message> onChatReceived() {
+    DataListener<Message> onChatReceived() {
         return (senderClient, data, ackSender) -> {
-            log.debug("send_message received for room {}", data != null ? data.getRoom() : null);
+            if (!authRateLimiter.allowChatMessage(senderClient)) {
+                log.warn("Rate-limited send_message from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            if (data == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Invalid chat message payload"));
+                return;
+            }
+            log.debug("send_message received for room {}", data.getRoom());
             socketService.sendMessage(RoomIdGenerator.normalize(data.getRoom()), "get_message", senderClient, data.getMessage());
         };
     }
 
-    private DataListener<MoveMade> onMoveMade() {
+    DataListener<MoveMade> onMoveMade() {
         return (senderClient, data, ackSender) -> {
-            log.debug("move_made received: room={}, i={}, j={}",
-                    data != null ? data.getRoom() : null,
-                    data != null ? data.getI() : null,
-                    data != null ? data.getJ() : null);
+            if (!authRateLimiter.allowGameAction(senderClient)) {
+                log.warn("Rate-limited move_made from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            if (data == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Invalid move payload"));
+                return;
+            }
+            log.debug("move_made received: room={}, i={}, j={}", data.getRoom(), data.getI(), data.getJ());
             socketService.moveMade(RoomIdGenerator.normalize(data.getRoom()), "move_made", senderClient, data.getI(), data.getJ());
         };
     }
 
-    private DataListener<Message> onResetBoard() {
+    DataListener<Message> onResetBoard() {
         return (senderClient, data, ackSender) -> {
-            log.debug("reset_board received for room {}", data != null ? data.getRoom() : null);
+            if (!authRateLimiter.allowGameAction(senderClient)) {
+                log.warn("Rate-limited reset_board from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            if (data == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Invalid reset payload"));
+                return;
+            }
+            log.debug("reset_board received for room {}", data.getRoom());
             socketService.resetBoard(RoomIdGenerator.normalize(data.getRoom()), "reset_board", senderClient);
         };
     }
 
-    private DataListener<Message> onSetAlmostWon() {
+    DataListener<Message> onSetAlmostWon() {
         return (senderClient, data, ackSender) -> {
-            log.debug("set_almost_won received for room {}", data != null ? data.getRoom() : null);
+            if (!debugProperties.isAlmostWonEnabled()) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Debug test state is disabled"));
+                return;
+            }
+            if (!authRateLimiter.allowGameAction(senderClient)) {
+                log.warn("Rate-limited set_almost_won from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            if (data == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, "Invalid request payload"));
+                return;
+            }
+            log.debug("set_almost_won received for room {}", data.getRoom());
             socketService.setAlmostWon(RoomIdGenerator.normalize(data.getRoom()), senderClient);
         };
     }
 
-    private DataListener<Message> onLeaveRoom() {
+    DataListener<Message> onLeaveRoom() {
         return (senderClient, data, ackSender) -> {
             log.debug("leave_room received for room {}", data != null ? data.getRoom() : null);
             roomService.leaveRoom(senderClient);
         };
     }
 
-    private DataListener<Message> onCreateRoom() {
+    DataListener<Message> onCreateRoom() {
         return (senderClient, data, ackSender) -> {
-            if (data.getRoom() != null && !data.getRoom().isBlank()) {
+            if (!authRateLimiter.allowRoomCreate(senderClient)) {
+                log.warn("Rate-limited create_room from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            if (data != null && data.getRoom() != null && !data.getRoom().isBlank()) {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room ID is assigned by the server"));
                 return;
             }
@@ -510,9 +576,19 @@ public class SocketListener {
         };
     }
 
-    private DataListener<CreateAiRoom> onCreateAiRoom() {
+    DataListener<CreateAiRoom> onCreateAiRoom() {
         return (senderClient, data, ackSender) -> {
-            AiDifficulty difficulty = AiDifficulty.fromString(data != null ? data.getDifficulty() : null);
+            if (!authRateLimiter.allowRoomCreate(senderClient)) {
+                log.warn("Rate-limited create_ai_room from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            if (data == null) {
+                senderClient.sendEvent("error", new Message(MessageType.SERVER,
+                        "Valid AI difficulty is required (EASY, MEDIUM, or HARD)"));
+                return;
+            }
+            AiDifficulty difficulty = AiDifficulty.fromString(data.getDifficulty());
             if (difficulty == null) {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER,
                         "Valid AI difficulty is required (EASY, MEDIUM, or HARD)"));
@@ -535,10 +611,15 @@ public class SocketListener {
         };
     }
 
-    private DataListener<Message> onJoinRoom() {
+    DataListener<Message> onJoinRoom() {
         return (senderClient, data, ackSender) -> {
-            String roomId = data.getRoom();
-            if (roomId == null || roomId.isEmpty()) {
+            if (!authRateLimiter.allowRoomJoin(senderClient)) {
+                log.warn("Rate-limited join_room from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            String roomId = data != null ? data.getRoom() : null;
+            if (roomId == null || roomId.isBlank()) {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room ID is required"));
                 return;
             }
@@ -574,10 +655,15 @@ public class SocketListener {
         };
     }
 
-    private DataListener<Message> onReconnectToRoom() {
+    DataListener<Message> onReconnectToRoom() {
         return (senderClient, data, ackSender) -> {
-            String roomId = data.getRoom();
-            if (roomId == null || roomId.isEmpty()) {
+            if (!authRateLimiter.allowRoomJoin(senderClient)) {
+                log.warn("Rate-limited reconnect_to_room from client {}", senderClient.getSessionId());
+                senderClient.sendEvent("error", new Message(MessageType.SERVER, RATE_LIMIT_ERROR_MSG));
+                return;
+            }
+            String roomId = data != null ? data.getRoom() : null;
+            if (roomId == null || roomId.isBlank()) {
                 senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room ID is required"));
                 return;
             }

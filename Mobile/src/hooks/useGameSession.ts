@@ -485,7 +485,7 @@ export function useGameSession(): UseGameSessionResult {
 
   const sendMessage = useCallback((text: string) => {
     const room = currentRoomRef.current;
-    const trimmed = text.trim();
+    const trimmed = text.trim().slice(0, 500);
     if (!room || !trimmed) return;
     socketRef.current?.emit('send_message', {
       type: 'CLIENT',

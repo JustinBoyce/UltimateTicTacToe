@@ -102,4 +102,39 @@ class SocketServiceSecurityTest {
         assertEquals("X", msgCaptor.getValue().getSenderRole());
         assertEquals("https://lh3.googleusercontent.com/alice", msgCaptor.getValue().getSenderAvatarUrl());
     }
+
+    @Test
+    void sendMessageRejectsBlankOversizedAndControlCharacterPayloads() {
+        SocketIOClient playerX = mockClient();
+        SocketIOClient playerO = mockClient();
+
+        Room room = new Room("ABC123");
+        room.setPlayer1(playerX);
+        room.setPlayer2(playerO);
+        when(roomService.getRoom("ABC123")).thenReturn(room);
+
+        BroadcastOperations ops = mock(BroadcastOperations.class);
+        when(ops.getClients()).thenReturn(List.of(playerX, playerO));
+        when(server.getRoomOperations("ABC123")).thenReturn(ops);
+
+        socketService.sendMessage("ABC123", "get_message", playerX, "   ");
+        socketService.sendMessage("ABC123", "get_message", playerX, "a".repeat(SocketService.MAX_CHAT_MESSAGE_LENGTH + 1));
+        socketService.sendMessage("ABC123", "get_message", playerX, "hello\u0000world");
+
+        verify(playerO, never()).sendEvent(eq("get_message"), any());
+        verify(playerX, org.mockito.Mockito.times(3)).sendEvent(eq("error"), any(Message.class));
+    }
+
+    @Test
+    void setAlmostWonRejectedWhenDisabled() {
+        SocketService lockedService = new SocketService(roomService, server, false);
+        SocketIOClient playerX = mockClient();
+
+        lockedService.setAlmostWon("ABC123", playerX);
+
+        verify(roomService, never()).getRoom(any());
+        ArgumentCaptor<Message> errCaptor = ArgumentCaptor.forClass(Message.class);
+        verify(playerX).sendEvent(eq("error"), errCaptor.capture());
+        assertEquals("Debug test state is disabled", errCaptor.getValue().getMessage());
+    }
 }

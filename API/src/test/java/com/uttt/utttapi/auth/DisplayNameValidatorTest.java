@@ -42,9 +42,14 @@ class DisplayNameValidatorTest {
     void sanitizesAvatarUrls() {
         assertEquals("https://lh3.googleusercontent.com/pic.png",
                 DisplayNameValidator.sanitizeAvatarUrl("  https://lh3.googleusercontent.com/pic.png "));
+        assertEquals("https://yt3.ggpht.com/avatar.png",
+                DisplayNameValidator.sanitizeAvatarUrl("https://yt3.ggpht.com/avatar.png"));
         assertNull(DisplayNameValidator.sanitizeAvatarUrl("http://insecure.example.com/pic.png"));
         assertNull(DisplayNameValidator.sanitizeAvatarUrl("javascript:alert(1)"));
         assertNull(DisplayNameValidator.sanitizeAvatarUrl("https://example.com/has space.png"));
-        assertNull(DisplayNameValidator.sanitizeAvatarUrl("https://example.com/" + "a".repeat(512)));
+        assertNull(DisplayNameValidator.sanitizeAvatarUrl("https://evil.example.com/tracker.png"));
+        assertNull(DisplayNameValidator.sanitizeAvatarUrl("https://googleusercontent.com.evil.com/pic.png"));
+        assertNull(DisplayNameValidator.sanitizeAvatarUrl("https://user:pass@lh3.googleusercontent.com/pic.png"));
+        assertNull(DisplayNameValidator.sanitizeAvatarUrl("https://lh3.googleusercontent.com/" + "a".repeat(512)));
     }
 }

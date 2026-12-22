@@ -61,7 +61,7 @@ export default function InRoomPanel({
           {!gameIsTerminal && (
             <GameControls
               onResetBoard={onResetBoard}
-              onSetAlmostWon={onSetAlmostWon}
+              onSetAlmostWon={import.meta.env.DEV ? onSetAlmostWon : undefined}
             />
           )}
           <Game

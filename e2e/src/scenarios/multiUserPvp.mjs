@@ -13,6 +13,28 @@ import {
   waitForHistoryCount,
 } from '../pageHelpers.mjs';
 
+// Genuine 17-move PvP game where X wins boards 0, 1, 2 (top row) with zero collisions.
+// Used when the dev-only Set Almost Won button is disabled (e.g. production builds).
+const GENUINE_X_WIN_MOVES = [
+  ['X', 0, 6],
+  ['O', 6, 0],
+  ['X', 0, 7],
+  ['O', 7, 0],
+  ['X', 0, 8],
+  ['O', 8, 1],
+  ['X', 1, 6],
+  ['O', 6, 1],
+  ['X', 1, 7],
+  ['O', 7, 1],
+  ['X', 1, 8],
+  ['O', 8, 2],
+  ['X', 2, 6],
+  ['O', 6, 2],
+  ['X', 2, 7],
+  ['O', 7, 2],
+  ['X', 2, 8],
+];
+
 function assert(condition, message) {
   if (!condition) {
     throw new Error(`Assertion failed: ${message}`);
@@ -122,34 +144,63 @@ export async function runMultiUserPvpScenario(browser, config) {
     await waitForChatMessage(alice.page, msgFromBob, timeoutMs);
     checks.push('bidirectional chat delivered');
 
-    // 7. Set Almost Won -> Player O wins -> PostGameActions -> Play again
-    await alice.page.locator('button.test-state-button').click();
-    await Promise.all([
-      waitForHistoryCount(alice.page, 1, timeoutMs),
-      waitForHistoryCount(bob.page, 1, timeoutMs),
-    ]);
-    await bob.page.waitForFunction(
-      () => {
-        const text = document.querySelector('.game-info-panel .status')?.textContent ?? '';
-        return text.includes('Next Player: O') && text.includes('Your turn');
-      },
-      null,
-      { timeout: timeoutMs }
-    );
+    // 7. Win resolution -> PostGameActions -> Play again
+    const testStateBtn = alice.page.locator('button.test-state-button');
+    if (await testStateBtn.isVisible()) {
+      // Dev mode: use Set Almost Won shortcut -> Player O wins
+      await testStateBtn.click();
+      await Promise.all([
+        waitForHistoryCount(alice.page, 1, timeoutMs),
+        waitForHistoryCount(bob.page, 1, timeoutMs),
+      ]);
+      await bob.page.waitForFunction(
+        () => {
+          const text = document.querySelector('.game-info-panel .status')?.textContent ?? '';
+          return text.includes('Next Player: O') && text.includes('Your turn');
+        },
+        null,
+        { timeout: timeoutMs }
+      );
 
-    // In setAlmostWonTestState(), O wins meta-board by completing board 2 at square 2
-    await clickBoardSquare(bob.page, 2, 2, timeoutMs);
-    await Promise.all([
-      bob.page.locator('.post-game-actions').waitFor({ state: 'visible', timeout: timeoutMs }),
-      alice.page.locator('.post-game-actions').waitFor({ state: 'visible', timeout: timeoutMs }),
-    ]);
-    const bobWinStatus = await getStatusText(bob.page);
-    const aliceLossStatus = await getStatusText(alice.page);
-    assert(bobWinStatus.includes('Winner: O (You won!)'), `Unexpected Bob win text: "${bobWinStatus}"`);
-    assert(
-      aliceLossStatus.includes('Winner: O (You lost)'),
-      `Unexpected Alice loss text: "${aliceLossStatus}"`
-    );
+      // In setAlmostWonTestState(), O wins meta-board by completing board 2 at square 2
+      await clickBoardSquare(bob.page, 2, 2, timeoutMs);
+      await Promise.all([
+        bob.page.locator('.post-game-actions').waitFor({ state: 'visible', timeout: timeoutMs }),
+        alice.page.locator('.post-game-actions').waitFor({ state: 'visible', timeout: timeoutMs }),
+      ]);
+      const bobWinStatus = await getStatusText(bob.page);
+      const aliceLossStatus = await getStatusText(alice.page);
+      assert(bobWinStatus.includes('Winner: O (You won!)'), `Unexpected Bob win text: "${bobWinStatus}"`);
+      assert(
+        aliceLossStatus.includes('Winner: O (You lost)'),
+        `Unexpected Alice loss text: "${aliceLossStatus}"`
+      );
+    } else {
+      // Production: debug button is disabled, so reset and play a genuine 17-move win for X
+      await alice.page.locator('button.reset-button').click();
+      await Promise.all([
+        waitForHistoryCount(alice.page, 1, timeoutMs),
+        waitForHistoryCount(bob.page, 1, timeoutMs),
+      ]);
+      for (let idx = 0; idx < GENUINE_X_WIN_MOVES.length; idx += 1) {
+        const [turn, boardIdx, squareIdx] = GENUINE_X_WIN_MOVES[idx];
+        const mover = turn === 'X' ? alice.page : bob.page;
+        await clickBoardSquare(mover, boardIdx, squareIdx, timeoutMs);
+        const expectedLen = idx + 2;
+        await Promise.all([
+          waitForHistoryCount(alice.page, expectedLen, timeoutMs),
+          waitForHistoryCount(bob.page, expectedLen, timeoutMs),
+        ]);
+      }
+      await Promise.all([
+        bob.page.locator('.post-game-actions').waitFor({ state: 'visible', timeout: timeoutMs }),
+        alice.page.locator('.post-game-actions').waitFor({ state: 'visible', timeout: timeoutMs }),
+      ]);
+      const aliceWinStatus = await getStatusText(alice.page);
+      const bobLossStatus = await getStatusText(bob.page);
+      assert(aliceWinStatus.includes('Winner: X (You won!)'), `Unexpected Alice win text: "${aliceWinStatus}"`);
+      assert(bobLossStatus.includes('Winner: X (You lost)'), `Unexpected Bob loss text: "${bobLossStatus}"`);
+    }
     checks.push('win resolution & post-game UI verified');
 
     // Play again resets board and allows a fresh move

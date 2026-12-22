@@ -605,6 +605,14 @@ public class RoomService {
             return null;
         }
 
+        UUID sessionId = client.getSessionId();
+        String existingRoomId = playerToRoom.get(sessionId);
+        if (existingRoomId != null && !existingRoomId.equals(normalizedRoomId)) {
+            log.warn("Client {} is already bound to room {}; rejecting reconnect to room {}",
+                    sessionId, existingRoomId, normalizedRoomId);
+            return null;
+        }
+
         Object lock = getRoomLock(normalizedRoomId);
         synchronized (lock) {
             Room room = getOrLoadActiveRoom(normalizedRoomId);
@@ -620,12 +628,13 @@ public class RoomService {
 
             UUID seatUserId = room.getUserIdForRole(role);
             AuthenticatedSocketUser reconnectingUser = getAuthenticatedUser(client);
-            if (seatUserId != null && reconnectingUser != null && !seatUserId.equals(reconnectingUser.userId())) {
-                log.warn("Authenticated user {} does not match seat {} owner {} in room {}",
-                        reconnectingUser.userId(), role, seatUserId, normalizedRoomId);
+            if (seatUserId != null && (reconnectingUser == null || !seatUserId.equals(reconnectingUser.userId()))) {
+                log.warn("Rejecting reconnect to account-bound seat {} (owner {}) in room {} by user {}",
+                        role, seatUserId, normalizedRoomId,
+                        reconnectingUser != null ? reconnectingUser.userId() : "guest");
                 return null;
             }
-            if (seatUserId != null && reconnectingUser != null && seatUserId.equals(reconnectingUser.userId())) {
+            if (seatUserId != null && reconnectingUser != null) {
                 if ("X".equals(role)) {
                     room.setPlayerXDisplayName(reconnectingUser.displayName());
                     room.setPlayerXAvatarUrl(reconnectingUser.avatarUrl());

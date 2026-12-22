@@ -287,15 +287,21 @@ export function useGameSession(): UseGameSessionResult {
 
   const sendMessage = useCallback(
     (payload: SendMessagePayload) => {
-      socket.emit('send_message', payload);
+      const trimmed = payload.message.trim().slice(0, 500);
+      if (!trimmed) return;
+      const sanitizedPayload: SendMessagePayload = {
+        ...payload,
+        message: trimmed,
+      };
+      socket.emit('send_message', sanitizedPayload);
       const user = authUserRef.current;
       const role = playerRoleRef.current;
       setChatMessages((prev) => [
         ...prev,
         {
           type: 'CLIENT',
-          room: payload.room,
-          message: payload.message,
+          room: sanitizedPayload.room,
+          message: trimmed,
           senderName: user ? user.displayName : 'You',
           senderRole: role,
           senderAvatarUrl: user ? user.avatarUrl : null,
@@ -317,6 +323,7 @@ export function useGameSession(): UseGameSessionResult {
   }, [socket, currentRoom]);
 
   const setAlmostWon = useCallback(() => {
+    if (!import.meta.env.DEV) return;
     if (currentRoom) {
       const payload: SetAlmostWonPayload = {
         type: 'CLIENT',

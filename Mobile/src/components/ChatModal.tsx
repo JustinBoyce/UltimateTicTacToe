@@ -24,6 +24,8 @@ interface ChatModalProps {
   onClose: () => void;
 }
 
+const MAX_CHAT_MESSAGE_LENGTH = 500;
+
 export function ChatModal({
   visible,
   messages,
@@ -35,7 +37,7 @@ export function ChatModal({
   const listRef = useRef<FlatList<ChatEntry>>(null);
 
   const handleSend = () => {
-    const trimmed = draft.trim();
+    const trimmed = draft.trim().slice(0, MAX_CHAT_MESSAGE_LENGTH);
     if (!trimmed || disabled) return;
     hapticTap();
     onSend(trimmed);
@@ -129,6 +131,7 @@ export function ChatModal({
               placeholder={disabled ? 'Disconnected...' : 'Type a message...'}
               placeholderTextColor={colors.inkMuted}
               editable={!disabled}
+              maxLength={MAX_CHAT_MESSAGE_LENGTH}
               returnKeyType="send"
               onSubmitEditing={handleSend}
               style={styles.input}

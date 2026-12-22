@@ -75,7 +75,7 @@ export default defineConfig(({ command, mode }) => {
     plugins: [react(), cspMetaPlugin(mode, isDev)],
     base: '/UltimateTicTacToe/',
     build: {
-      sourcemap: true,
+      sourcemap: isDev,
     },
   };
 });

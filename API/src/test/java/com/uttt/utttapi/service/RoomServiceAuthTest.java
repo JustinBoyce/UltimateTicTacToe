@@ -189,11 +189,31 @@ class RoomServiceAuthTest {
 
         assertNull(roomService.handleReconnect(eve, room.getRoomId(), aliceToken));
 
+        // Unauthenticated guest with a leaked token must also be rejected for an account-bound seat
+        SocketIOClient guestIntruder = mockClient();
+        assertNull(roomService.handleReconnect(guestIntruder, room.getRoomId(), aliceToken));
+
         SocketIOClient aliceReconnected = mockClient();
         socketAuthRegistry.bind(aliceReconnected, new AuthenticatedSocketUser(aliceId, UUID.randomUUID(), "Alice New", null));
         Room restored = roomService.handleReconnect(aliceReconnected, room.getRoomId(), aliceToken);
         assertNotNull(restored);
         assertEquals("Alice New", restored.getPlayerXDisplayName());
+    }
+
+    @Test
+    void rejectsReconnectWhenClientIsAlreadyInAnotherRoom() {
+        SocketIOClient p1 = mockClient();
+        SocketIOClient p2 = mockClient();
+        Room roomA = roomService.createRoomAndJoinCreator(p1);
+        roomService.joinRoom(roomA.getRoomId(), p2);
+        String p2Token = roomA.getPlayerOToken().toString();
+        roomService.handleDisconnect(p2);
+
+        // New client already creates/joins Room B -> cannot silently hijack Room A without leaving Room B
+        SocketIOClient activeInRoomB = mockClient();
+        Room roomB = roomService.createRoomAndJoinCreator(activeInRoomB);
+        assertNull(roomService.handleReconnect(activeInRoomB, roomA.getRoomId(), p2Token));
+        assertTrue(roomService.isSessionInRoom(roomB.getRoomId(), activeInRoomB.getSessionId()));
     }
 
     @Test

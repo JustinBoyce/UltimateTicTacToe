@@ -32,11 +32,16 @@ import com.uttt.utttapi.auth.AuthRateLimiter;
 import com.uttt.utttapi.auth.AuthService;
 import com.uttt.utttapi.auth.AuthUserDto;
 import com.uttt.utttapi.auth.SocketAuthRegistry;
+import com.uttt.utttapi.config.DebugProperties;
 import com.uttt.utttapi.match.MatchHistoryService;
+import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.clientMessages.AuthGoogleRequest;
 import com.uttt.utttapi.messages.clientMessages.AuthResumeRequest;
+import com.uttt.utttapi.messages.clientMessages.CreateAiRoom;
+import com.uttt.utttapi.messages.clientMessages.MoveMade;
 import com.uttt.utttapi.messages.serverMessages.AuthErrorMessage;
 import com.uttt.utttapi.messages.serverMessages.AuthStateMessage;
+import com.uttt.utttapi.room.Room;
 import com.uttt.utttapi.service.RoomService;
 import com.uttt.utttapi.service.SocketService;
 
@@ -219,5 +224,121 @@ class SocketListenerAuthSecurityTest {
         } finally {
             release.countDown();
         }
+    }
+
+    @Test
+    void doesNotRegisterSetAlmostWonListenerWhenDisabled() {
+        SocketIOServer server = mock(SocketIOServer.class);
+        SocketService socketService = mock(SocketService.class);
+        RoomService roomService = mock(RoomService.class);
+        AuthService authService = mock(AuthService.class);
+        SocketAuthRegistry registry = new SocketAuthRegistry();
+        MatchHistoryService matchHistoryService = mock(MatchHistoryService.class);
+        AuthProperties authProperties = props(8, 15, 60);
+        AuthRateLimiter rateLimiter = new AuthRateLimiter(authProperties);
+
+        listener = new SocketListener(
+                server, socketService, roomService, authService, registry, matchHistoryService,
+                authProperties, rateLimiter, new DebugProperties(false, new MockEnvironment()));
+
+        verify(server, never()).addEventListener(eq("set_almost_won"), eq(Message.class), any());
+    }
+
+    @Test
+    void nullPayloadsReturnErrorsWithoutThrowing() throws Exception {
+        SocketIOServer server = mock(SocketIOServer.class);
+        SocketService socketService = mock(SocketService.class);
+        RoomService roomService = mock(RoomService.class);
+        AuthService authService = mock(AuthService.class);
+        SocketAuthRegistry registry = new SocketAuthRegistry();
+        MatchHistoryService matchHistoryService = mock(MatchHistoryService.class);
+        AuthProperties authProperties = props(8, 15, 60);
+        AuthRateLimiter rateLimiter = new AuthRateLimiter(authProperties);
+
+        listener = new SocketListener(
+                server, socketService, roomService, authService, registry, matchHistoryService,
+                authProperties, rateLimiter, new DebugProperties(true, new MockEnvironment()));
+
+        SocketIOClient client = mockStatefulClient("198.51.100.20");
+        AckRequest ack = mock(AckRequest.class);
+
+        listener.onChatReceived().onData(client, null, ack);
+        listener.onMoveMade().onData(client, null, ack);
+        listener.onResetBoard().onData(client, null, ack);
+        listener.onSetAlmostWon().onData(client, null, ack);
+        listener.onCreateAiRoom().onData(client, null, ack);
+        listener.onJoinRoom().onData(client, null, ack);
+        listener.onReconnectToRoom().onData(client, null, ack);
+
+        verify(socketService, never()).sendMessage(any(), any(), any(), any());
+        verify(socketService, never()).moveMade(any(), any(), any(), org.mockito.ArgumentMatchers.anyInt(), org.mockito.ArgumentMatchers.anyInt());
+        verify(socketService, never()).resetBoard(any(), any(), any());
+        verify(socketService, never()).setAlmostWon(any(), any());
+        verify(client, org.mockito.Mockito.times(7)).sendEvent(eq("error"), any(Message.class));
+
+        // Null payload on create_room is allowed (room ID is server-assigned)
+        Room room = new Room("AB1234");
+        room.setPlayer1(client);
+        room.setPlayerXToken(UUID.randomUUID());
+        when(roomService.createRoomAndJoinCreator(client)).thenReturn(room);
+        listener.onCreateRoom().onData(client, null, ack);
+        verify(client).sendEvent(eq("player_joined"), any());
+    }
+
+    @Test
+    void rateLimitsGameplayAndRoomEvents() throws Exception {
+        SocketIOServer server = mock(SocketIOServer.class);
+        SocketService socketService = mock(SocketService.class);
+        RoomService roomService = mock(RoomService.class);
+        AuthService authService = mock(AuthService.class);
+        SocketAuthRegistry registry = new SocketAuthRegistry();
+        MatchHistoryService matchHistoryService = mock(MatchHistoryService.class);
+        AuthProperties authProperties = props(8, 15, 60);
+        AuthRateLimiter tightLimiter = new AuthRateLimiter(
+                15, 60,
+                1, 10, // room_create: 1/min per socket
+                1, 10, // room_join: 1/min per socket
+                1, 10, // chat: 1/min per socket
+                1, 10, // game: 1/min per socket
+                false,
+                null);
+
+        listener = new SocketListener(
+                server, socketService, roomService, authService, registry, matchHistoryService,
+                authProperties, tightLimiter, new DebugProperties(false, new MockEnvironment()));
+
+        SocketIOClient client = mockStatefulClient("198.51.100.30");
+        AckRequest ack = mock(AckRequest.class);
+
+        // Chat: 1st passes, 2nd rate-limited
+        Message chat = new Message();
+        chat.setRoom("ABC123");
+        chat.setMessage("hi");
+        listener.onChatReceived().onData(client, chat, ack);
+        listener.onChatReceived().onData(client, chat, ack);
+        verify(socketService, org.mockito.Mockito.times(1)).sendMessage(eq("ABC123"), eq("get_message"), eq(client), eq("hi"));
+
+        // Move: 1st passes, 2nd rate-limited
+        MoveMade move = new MoveMade();
+        move.setRoom("ABC123");
+        move.setI(0);
+        move.setJ(0);
+        listener.onMoveMade().onData(client, move, ack);
+        listener.onMoveMade().onData(client, move, ack);
+        verify(socketService, org.mockito.Mockito.times(1)).moveMade(eq("ABC123"), eq("move_made"), eq(client), eq(0), eq(0));
+
+        // Join: 1st passes, 2nd rate-limited
+        Message join = new Message();
+        join.setRoom("ABC123");
+        listener.onJoinRoom().onData(client, join, ack);
+        listener.onJoinRoom().onData(client, join, ack);
+        verify(roomService, org.mockito.Mockito.times(1)).joinRoom(eq("ABC123"), eq(client));
+
+        // Create AI room: 1st passes, 2nd rate-limited
+        CreateAiRoom aiReq = new CreateAiRoom();
+        aiReq.setDifficulty("EASY");
+        listener.onCreateAiRoom().onData(client, aiReq, ack);
+        listener.onCreateAiRoom().onData(client, aiReq, ack);
+        verify(roomService, org.mockito.Mockito.times(1)).createAiRoom(eq(client), any(), any());
     }
 }

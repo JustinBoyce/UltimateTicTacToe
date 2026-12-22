@@ -11,13 +11,31 @@ export function getDefaultSocketUrl(): string {
   return PROD_SOCKET_URL;
 }
 
+function isLocalOrPrivateHost(hostWithOptionalPort: string): boolean {
+  const hostOnly = hostWithOptionalPort
+    .split('/')[0]
+    .replace(/^\[([^\]]+)\](?::\d+)?$/, '$1')
+    .replace(/:\d+$/, '')
+    .toLowerCase();
+  return (
+    hostOnly === 'localhost' ||
+    hostOnly === '127.0.0.1' ||
+    hostOnly === '::1' ||
+    hostOnly.endsWith('.local') ||
+    /^10\./.test(hostOnly) ||
+    /^192\.168\./.test(hostOnly) ||
+    /^172\.(1[6-9]|2\d|3[01])\./.test(hostOnly)
+  );
+}
+
 export function normalizeServerUrl(raw: string): string {
   const trimmed = raw.trim().replace(/\/+$/, '');
   if (!trimmed) return '';
   if (/^https?:\/\//i.test(trimmed)) {
     return trimmed;
   }
-  return `http://${trimmed}`;
+  const defaultScheme = isLocalOrPrivateHost(trimmed) ? 'http://' : 'https://';
+  return `${defaultScheme}${trimmed}`;
 }
 
 export function isValidServerUrl(raw: string): boolean {

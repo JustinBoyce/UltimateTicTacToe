@@ -1,5 +1,7 @@
 package com.uttt.utttapi.auth;
 
+import java.net.URI;
+import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class DisplayNameValidator {
@@ -71,16 +73,36 @@ public final class DisplayNameValidator {
         if (trimmed.isEmpty() || trimmed.length() > MAX_AVATAR_URL_LENGTH) {
             return null;
         }
-        if (!trimmed.startsWith("https://")) {
-            return null;
-        }
         for (int i = 0; i < trimmed.length(); i++) {
             char c = trimmed.charAt(i);
             if (Character.isWhitespace(c) || Character.isISOControl(c)) {
                 return null;
             }
         }
-        return trimmed;
+        try {
+            URI uri = URI.create(trimmed);
+            if (!"https".equalsIgnoreCase(uri.getScheme())) {
+                return null;
+            }
+            if (uri.getRawUserInfo() != null || uri.getRawFragment() != null) {
+                return null;
+            }
+            String host = uri.getHost();
+            if (host == null || !isAllowedAvatarHost(host)) {
+                return null;
+            }
+            return trimmed;
+        } catch (IllegalArgumentException ex) {
+            return null;
+        }
+    }
+
+    private static boolean isAllowedAvatarHost(String host) {
+        String lower = host.toLowerCase(Locale.ROOT);
+        return lower.equals("googleusercontent.com")
+                || lower.endsWith(".googleusercontent.com")
+                || lower.equals("ggpht.com")
+                || lower.endsWith(".ggpht.com");
     }
 
     private static String sanitizeCandidate(String raw) {
