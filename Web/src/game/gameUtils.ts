@@ -1,4 +1,52 @@
-import type { BoardState, SquareValue } from '../types';
+import type { BoardState, PlayerRole, SquareValue } from '../types';
+
+export interface LastMove {
+  boardIndex: number;
+  squareIndex: number;
+  player: 'X' | 'O';
+}
+
+export function getLastOpponentMove(
+  history: BoardState[],
+  stepNumber: number,
+  playerRole: PlayerRole
+): LastMove | null {
+  if (!playerRole || stepNumber <= 0 || stepNumber >= history.length) {
+    return null;
+  }
+
+  const prev = history[stepNumber - 1];
+  const curr = history[stepNumber];
+  if (!prev?.squares || !curr?.squares) {
+    return null;
+  }
+
+  let found: LastMove | null = null;
+  for (let boardIndex = 0; boardIndex < curr.squares.length; boardIndex++) {
+    const prevBoard = prev.squares[boardIndex];
+    const currBoard = curr.squares[boardIndex];
+    if (!prevBoard || !currBoard || prevBoard.length !== currBoard.length) {
+      return null;
+    }
+
+    for (let squareIndex = 0; squareIndex < currBoard.length; squareIndex++) {
+      const before = prevBoard[squareIndex];
+      const after = currBoard[squareIndex];
+      if (before !== after) {
+        if (before !== null || (after !== 'X' && after !== 'O') || found !== null) {
+          return null;
+        }
+        found = { boardIndex, squareIndex, player: after };
+      }
+    }
+  }
+
+  if (!found || found.player === playerRole) {
+    return null;
+  }
+
+  return found;
+}
 
 export function calculateMetaWinner(bigSquares: SquareValue[]): SquareValue {
   const lines = [

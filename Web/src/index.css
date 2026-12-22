@@ -511,3 +511,20 @@ li button:hover {
     cursor: not-allowed;
     opacity: 0.5;
 }
+
+.square.last-opponent-move,
+.square.last-opponent-move:disabled,
+.square.last-opponent-move.disabled {
+    background: #ffe69c;
+    border-color: #d39e00;
+    box-shadow: inset 0 0 0 2px #d39e00;
+    color: #2c3e50;
+    opacity: 1;
+    position: relative;
+    z-index: 1;
+}
+
+.square.last-opponent-move:hover {
+    background: #ffe69c;
+    transform: none;
+}

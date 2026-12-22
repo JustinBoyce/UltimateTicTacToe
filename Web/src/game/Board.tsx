@@ -7,18 +7,22 @@ interface BoardProps {
   onClick: (i: number) => void;
   active: boolean;
   disabled?: boolean;
+  lastOpponentMoveSquare?: number | null;
 }
     
-export default function Board({ squares, onClick, active, disabled }: BoardProps) {
+export default function Board({ squares, onClick, active, disabled, lastOpponentMoveSquare }: BoardProps) {
     const renderSquare = (i: number) => {
         const isSquareEmpty = !squares[i];
         const isClickable = active && isSquareEmpty && !disabled;
+        const isLastOpponentMove = lastOpponentMoveSquare === i;
         
         return (
             <button 
-                className={`square ${isClickable ? 'clickable' : ''} ${disabled ? 'disabled' : ''}`}
+                className={`square ${isClickable ? 'clickable' : ''} ${disabled ? 'disabled' : ''} ${isLastOpponentMove ? 'last-opponent-move' : ''}`}
                 onClick={() => isClickable && onClick(i)}
                 disabled={!isClickable}
+                data-last-opponent-move={isLastOpponentMove ? 'true' : undefined}
+                aria-label={isLastOpponentMove ? `${squares[i]}, last opponent move` : undefined}
             >
                 {squares[i]}
             </button>

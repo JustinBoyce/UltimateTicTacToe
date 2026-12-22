@@ -1,15 +1,17 @@
 import { BoardState, SquareValue } from '../types';
 import Board from './Board';
+import { LastMove } from './gameUtils';
 
 interface GameBoardProps {
   current: BoardState;
   xIsNext: boolean;
   onBoardGameClick: (i: number, j: number) => void;
   canMakeMove: boolean;
+  lastOpponentMove?: LastMove | null;
 }
 
 // This component manages displaying the full game board and handles moves being made
-function GameBoard({ current, onBoardGameClick, canMakeMove }: GameBoardProps) {
+function GameBoard({ current, onBoardGameClick, canMakeMove, lastOpponentMove }: GameBoardProps) {
     
     const renderBoard = (curr: BoardState, j: number) => {
         // Set flag if board is available to be played on
@@ -29,6 +31,11 @@ function GameBoard({ current, onBoardGameClick, canMakeMove }: GameBoardProps) {
         else 
             displaySquares = curr.squares[j]
 
+        const lastOpponentMoveSquare =
+            lastOpponentMove && lastOpponentMove.boardIndex === j
+                ? lastOpponentMove.squareIndex
+                : null;
+
         return (
             <Board
                 key={j}
@@ -36,6 +43,7 @@ function GameBoard({ current, onBoardGameClick, canMakeMove }: GameBoardProps) {
                 onClick={(i) => onBoardGameClick(i, j)}
                 active={boardActive}
                 disabled={!canMakeMove}
+                lastOpponentMoveSquare={lastOpponentMoveSquare}
             />
         );
     };

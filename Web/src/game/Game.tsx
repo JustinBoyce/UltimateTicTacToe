@@ -6,6 +6,7 @@ import GameBoard from './GameBoard';
 import PostGameActions from './PostGameActions';
 import {
   calculateMetaWinner,
+  getLastOpponentMove,
   isMetaDraw,
   isGameTerminal,
 } from './gameUtils';
@@ -65,6 +66,10 @@ export default function Game({
     const lastBoard = history[history.length - 1];
     const terminalAtEnd = isGameTerminal(lastBoard);
     const atLatestStep = effectiveStepNumber === history.length - 1;
+    const lastOpponentMove = useMemo(
+        () => getLastOpponentMove(history, effectiveStepNumber, playerRole),
+        [history, effectiveStepNumber, playerRole]
+    );
 
     // Check if it's the player's turn
     const isPlayerTurn = playerRole === 'X' ? xIsNext : !xIsNext;
@@ -107,6 +112,7 @@ export default function Game({
                 xIsNext={xIsNext}
                 onBoardGameClick={handleBoardGameClick}
                 canMakeMove={canMakeMove}
+                lastOpponentMove={lastOpponentMove}
             />
             <GameInfo 
                 history={history}
