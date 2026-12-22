@@ -29,6 +29,24 @@ interface Message {
   message: string;
   room?: string;
   playerToken?: string;
+  senderName?: string;       // Populated by server on get_message
+  senderRole?: "X" | "O";    // Populated by server on get_message
+  senderAvatarUrl?: string | null;
+}
+```
+
+### PlayerIdentity & RoomPlayers
+```typescript
+interface PlayerIdentity {
+  displayName: string;       // User displayName, "Guest", or "Computer (Easy|Medium|Hard)"
+  avatarUrl: string | null;
+  isGuest: boolean;
+  isAi: boolean;
+}
+
+interface RoomPlayers {
+  X: PlayerIdentity | null;
+  O: PlayerIdentity | null;
 }
 ```
 
@@ -41,6 +59,62 @@ interface RoomMessage extends Message {
   gameMode?: "PVP" | "AI";
   aiDifficulty?: "EASY" | "MEDIUM" | "HARD";
   aiRole?: "X" | "O";
+  players?: RoomPlayers; // Authoritative seat identities (never includes email/sub)
+}
+```
+
+### Auth & Account Models
+```typescript
+interface AuthUser {
+  id: string;                // User UUID
+  displayName: string;
+  avatarUrl: string | null;
+  email: string | null;      // Returned only to the authenticated owner, never broadcast
+  createdAt: string | null;  // ISO-8601 timestamp
+}
+
+interface AuthStateMessage {
+  authenticated: boolean;
+  user?: AuthUser | null;
+  sessionToken?: string | null; // Issued once on auth_google; store for handshake auth
+  reason?: "SIGNED_IN" | "RESTORED" | "PROFILE_UPDATED" | "SIGNED_OUT" | "SESSION_EXPIRED" | null;
+  googleConfigured: boolean;
+  googleNonce?: string | null;  // Per-socket OIDC nonce issued while signed out for Google Sign-In replay protection
+}
+
+interface AuthErrorMessage {
+  code: string;
+  message: string;
+}
+
+interface MatchStatsBucket {
+  played: number;
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+interface AccountSummary {
+  user: AuthUser;
+  stats: {
+    overall: MatchStatsBucket;
+    pvp: MatchStatsBucket;
+    ai: MatchStatsBucket;
+  };
+  recentMatches: Array<{
+    id: number;
+    roomCode: string;
+    gameMode: "PVP" | "AI";
+    aiDifficulty: "EASY" | "MEDIUM" | "HARD" | null;
+    myRole: "X" | "O";
+    opponentName: string;
+    opponentAvatarUrl: string | null;
+    outcome: "WIN" | "LOSS" | "DRAW";
+    moveCount: number;
+    isDebugModified: boolean;
+    endedAt: string | null;
+  }>;
+  hasMore: boolean;
 }
 ```
 
@@ -93,6 +167,31 @@ enum RoomStatus {
 ---
 
 ## Client → Server Events
+
+### Handshake Session Resume & `auth_resume` (Optional)
+Clients with a stored `sessionToken` pass it in the Socket.IO v4 `auth` handshake payload (`io(url, { auth: { sessionToken } })`) so the socket is already bound server-side before room events run, and emit `auth_resume` (`{ sessionToken?: string }`) on `connect` to receive the authoritative `auth_state` (`RESTORED`, `SESSION_EXPIRED`, or guest `{ authenticated: false }`, including a per-socket `googleNonce` when signed out and Google Sign-In is configured). Guests omit `sessionToken` and connect normally. Attempting to bind a `sessionToken` via `auth_resume` while already in an active room is rejected with `auth_error` (`IN_ACTIVE_ROOM`).
+
+### `auth_google`
+Verifies a Google OIDC ID token (RS256 against Google's JWKS, `iss`, `aud`, `azp`, per-socket `nonce`, and single-use replay protection), upserts the user account, creates a revocable hashed session in `user_sessions` (enforcing active session caps per user), and binds the socket. Rate-limited per socket and per IP, executed on a bounded worker queue, and rejected if the socket is currently in an active room.
+- **Payload:** `{ idToken: string }`
+- **Response:** `auth_state` (`reason: "SIGNED_IN"`, includes `sessionToken` and `user`) or `auth_error` (`{ code, message }`, e.g., `RATE_LIMITED`, `AUTH_BUSY`, `INVALID_NONCE`, `TOKEN_REPLAYED`, `IN_ACTIVE_ROOM`).
+
+### `auth_logout`
+Revokes the current backend session and reverts the socket to guest mode. Rejected if currently in an active room.
+- **Payload:** `{}`
+- **Response:** `auth_state` (`authenticated: false, reason: "SIGNED_OUT"`) or `auth_error`.
+
+### `update_profile`
+Updates the signed-in user's custom `displayName` (`2..24` chars, letters/numbers/spaces/`_ . ' -`). Updates all open sockets for that user and broadcasts `room_players_updated` if currently seated in a room.
+- **Payload:** `{ displayName: string }`
+- **Response:** `auth_state` (`reason: "PROFILE_UPDATED"`) + optional `room_players_updated`, or `auth_error`.
+
+### `get_account_summary`
+Returns the signed-in user's profile, Overall/PvP/AI win-loss-draw stats (excluding debug-modified `set_almost_won` rounds by default), and paginated recent match history.
+- **Payload:** `{ historyLimit?: number, historyOffset?: number }` (default limit `20`, max `50`)
+- **Response:** `account_summary` (`AccountSummary`) or `auth_error`.
+
+---
 
 ### `create_room`
 Creates a new game room and automatically adds the creator as player 1 (X). The server assigns a **6-character** room code.
@@ -717,6 +816,16 @@ Runtime settings use [`application.properties`](src/main/resources/application.p
 | `socket-server.host` | `SOCKET_SERVER_HOST` | Socket.IO bind hostname (e.g. `localhost` for local-only, `0.0.0.0` in production) |
 | `socket-server.port` | `SOCKET_SERVER_PORT` | Listen port (default `8085`) |
 | `socket-server.allowed-origins` | `SOCKET_SERVER_ALLOWED_ORIGINS` | CORS / Socket.IO `Origin` check (single origin, or `*`; comma-separated lists are collapsed to `*` with a warning—prefer one explicit origin in production) |
+| `uttt.auth.google.client-ids` | `GOOGLE_CLIENT_IDS` | Comma-separated allowlist of public Google OAuth Client IDs (Web, plus future iOS/Android) |
+| `uttt.auth.session-ttl-days` | `AUTH_SESSION_TTL_DAYS` | Sliding TTL in days for backend-managed sessions (default `7`) |
+| `uttt.auth.session-max-lifetime-days` | `AUTH_SESSION_MAX_LIFETIME_DAYS` | Absolute maximum session lifetime in days regardless of sliding refreshes (default `30`) |
+| `uttt.auth.max-active-sessions-per-user` | `AUTH_MAX_ACTIVE_SESSIONS_PER_USER` | Maximum concurrent active sessions per user; oldest sessions are revoked when exceeded (default `10`) |
+| `uttt.auth.executor-queue-capacity` | `AUTH_EXECUTOR_QUEUE_CAPACITY` | Bounded queue capacity for async Google token verification workers (default `64`) |
+| `uttt.auth.rate-limit.per-socket-per-minute` | `AUTH_RATE_LIMIT_PER_SOCKET` | Per-socket auth event limit per minute (default `15`) |
+| `uttt.auth.rate-limit.per-ip-per-minute` | `AUTH_RATE_LIMIT_PER_IP` | Per-IP auth event limit per minute (default `60`) |
+| `uttt.auth.trust-forwarded-for` | `AUTH_TRUST_FORWARDED_FOR` | Trust rightmost `X-Forwarded-For` entry from edge reverse proxy (default `false`; `true` in `prod`) |
+| `uttt.auth.dev-login-enabled` | `AUTH_DEV_LOGIN_ENABLED` | Local-only non-prod test login flag (default `false`; startup fails if enabled under `prod`) |
+| `uttt.stats.include-debug-matches` | `STATS_INCLUDE_DEBUG_MATCHES` | Whether rounds using `set_almost_won` count in W/L/D stats (default `false`) |
 
 **Local development:** run with profile `local` so Vite origins are allowed, e.g. `SPRING_PROFILES_ACTIVE=local` (or `--spring.profiles.active=local`).
 

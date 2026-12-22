@@ -9,6 +9,8 @@ The Socket.IO URL is resolved in `service/socket.ts`:
 1. **`VITE_SOCKET_URL`** from the environment (Vite exposes only variables prefixed with `VITE_`).
 2. If unset in **development**, it falls back to `http://localhost:8085`.
 
+Optional Google OAuth sign-in is configured via **`VITE_GOOGLE_CLIENT_ID`** (public Google Cloud Web OAuth Client ID). When omitted, the app gracefully stays in Guest mode with zero runtime errors.
+
 | File | When it applies |
 |------|------------------|
 | [`.env.development`](.env.development) | `npm run dev` |
@@ -35,13 +37,17 @@ Almost all **remote** and **session** state is in **[`hooks/useGameSession/`](sr
 | `isConnected`, `statusMessage`, `errorMessage` | Connection and user-facing status |
 | `currentRoom`, `playerRole`, `roomStatus` | Which room you are in and server room phase |
 | `gameMode`, `aiDifficulty`, `aiRole` | Whether the room is `PVP` or `AI`, selected difficulty, and AI mark |
+| `roomPlayers` | Authoritative `X` and `O` player identities (display name, avatar, guest/AI flags) |
+| `authUser`, `authBusy`, `authError`, `accountSummary` | Optional Google account session, profile editing, stats, and recent match history |
 | `gameHistory` | Full move history from `state_update` |
-| `chatMessages` | Chat lines from `get_message` |
+| `chatMessages` | Chat lines from `get_message` (and locally appended self messages) |
 | `wasInRoom`, `reconnectTimeout` | Internal: room id on disconnect; 60s timer when opponent disconnects |
 
-**Refs** (not React state, synced each render): `currentRoomRef`, `playerRoleRef` in `index.ts`; reconnect refs (`wasInRoomRef`, `pendingSelfReconnectRef`, `reconnectRetryRef`, `reconnectTimeoutRef`, `reconnectRetryTimerRef`) in `useRoomReconnect.ts` — used inside socket handlers so `connect` / `disconnect` always see the latest room id without stale closures.
+**Refs** (not React state, synced each render): `currentRoomRef`, `playerRoleRef`, `authUserRef`, `pendingHistoryAppendRef`, `wasTerminalRef` in `index.ts`; reconnect refs (`wasInRoomRef`, `pendingSelfReconnectRef`, `reconnectRetryRef`, `reconnectTimeoutRef`, `reconnectRetryTimerRef`) in `useRoomReconnect.ts` — used inside socket handlers so `connect` / `disconnect` always see the latest room id without stale closures.
 
-**`sessionStorage`** via [`utils/roomSession.ts`](src/utils/roomSession.ts): `{ roomId, playerRole, playerToken }` saved on `player_joined` / `game_started` / successful `player_reconnected`; cleared on `resetLobbyState` (leave, timeout, room closed, or permanent reconnect failure).
+**Storage:**
+- **`sessionStorage`** via [`utils/roomSession.ts`](src/utils/roomSession.ts): `{ roomId, playerRole, playerToken }` saved on `player_joined` / `game_started` / successful `player_reconnected`; cleared on `resetLobbyState`.
+- **`localStorage`** via [`utils/authSession.ts`](src/utils/authSession.ts): `uttt_auth_session_token` persisted across browser restarts/tabs and sent in the Socket.IO v4 `auth` handshake callback (`service/socket.ts`).
 
 The hook registers **all inbound** socket listeners (`connect`, `disconnect`, `player_joined`, `game_started`, `player_disconnected`, `player_reconnected`, `room_timeout`, `state_update`, `get_message`, `room_closed`, `error`, etc.) and exposes **callbacks** that `socket.emit(...)` (plus internal `attemptRoomReconnect` → `reconnect_to_room`).
 

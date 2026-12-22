@@ -40,7 +40,12 @@ public class RoomPersistenceService {
 
     @Transactional
     public RoomEntity insertNewRoom(String roomId, UUID playerXToken) {
-        RoomEntity entity = roomMapper.toNewEntity(roomId, playerXToken);
+        return insertNewRoom(roomId, playerXToken, null);
+    }
+
+    @Transactional
+    public RoomEntity insertNewRoom(String roomId, UUID playerXToken, UUID playerXUserId) {
+        RoomEntity entity = roomMapper.toNewEntity(roomId, playerXToken, playerXUserId);
         return roomRepository.saveAndFlush(entity);
     }
 
@@ -51,7 +56,18 @@ public class RoomPersistenceService {
             String humanRole,
             AiDifficulty aiDifficulty,
             String aiRole) {
-        RoomEntity entity = roomMapper.toNewAiEntity(roomId, humanToken, humanRole, aiDifficulty, aiRole);
+        return insertNewAiRoom(roomId, humanToken, null, humanRole, aiDifficulty, aiRole);
+    }
+
+    @Transactional
+    public RoomEntity insertNewAiRoom(
+            String roomId,
+            UUID humanToken,
+            UUID humanUserId,
+            String humanRole,
+            AiDifficulty aiDifficulty,
+            String aiRole) {
+        RoomEntity entity = roomMapper.toNewAiEntity(roomId, humanToken, humanUserId, humanRole, aiDifficulty, aiRole);
         return roomRepository.saveAndFlush(entity);
     }
 
@@ -75,6 +91,10 @@ public class RoomPersistenceService {
                                 GameStateCodec.encode(room.getGame()),
                                 room.getPlayerXToken(),
                                 room.getPlayerOToken(),
+                                room.getPlayerXUserId(),
+                                room.getPlayerOUserId(),
+                                Math.max(1, room.getRoundNumber()),
+                                room.isDebugModified(),
                                 room.getDisconnectedPlayerToken(),
                                 room.getDisconnectTime(),
                                 lastActivity);

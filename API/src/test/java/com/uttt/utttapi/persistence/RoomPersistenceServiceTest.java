@@ -3,6 +3,8 @@ package com.uttt.utttapi.persistence;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyBoolean;
+import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
@@ -50,7 +52,7 @@ class RoomPersistenceServiceTest {
 
         when(roomRepository.updateRoomIfVersionMatches(
                 eq(42L), eq(3L), eq(RoomStatus.IN_PROGRESS),
-                any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                any(), any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyBoolean(), any(), any(), any()))
                 .thenReturn(1);
 
         Room saved = service.saveRoom(room);
@@ -72,7 +74,7 @@ class RoomPersistenceServiceTest {
 
         // Attempt 0 direct update misses due to version mismatch -> triggers retry via findById
         when(roomRepository.updateRoomIfVersionMatches(
-                eq(42L), eq(0L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                eq(42L), eq(0L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyBoolean(), any(), any(), any()))
                 .thenReturn(0);
         when(roomRepository.findById(42L)).thenReturn(Optional.of(entity));
         AtomicInteger fallbackAttempts = new AtomicInteger(0);
@@ -101,7 +103,7 @@ class RoomPersistenceServiceTest {
         Room room = roomMapper.toRoom(entity);
 
         when(roomRepository.updateRoomIfVersionMatches(
-                eq(42L), eq(0L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), any()))
+                eq(42L), eq(0L), any(), any(), any(), any(), any(), any(), any(), any(), any(), any(), anyInt(), anyBoolean(), any(), any(), any()))
                 .thenReturn(0);
         when(roomRepository.findById(42L)).thenReturn(Optional.of(entity));
         when(roomRepository.saveAndFlush(any(RoomEntity.class)))

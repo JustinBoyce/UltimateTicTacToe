@@ -25,6 +25,7 @@ export const ALL_SCENARIOS = [
   'reconnect',
   'ai-mode',
   'concurrent-rooms',
+  'accounts',
 ];
 
 function parsePositiveInt(value, flagName) {

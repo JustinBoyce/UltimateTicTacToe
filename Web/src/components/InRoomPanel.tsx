@@ -1,11 +1,13 @@
 import Game from '../game/Game';
 import Chat from './Chat';
 import GameControls from './GameControls';
+import MatchPlayersBar from './MatchPlayersBar';
 import type {
   BoardState,
   GameMode,
   Message,
   PlayerRole,
+  RoomPlayers,
   SendMessagePayload,
 } from '../types';
 
@@ -15,6 +17,7 @@ export interface InRoomPanelProps {
   gameIsTerminal: boolean;
   currentRoom: string;
   playerRole: PlayerRole;
+  roomPlayers: RoomPlayers | null;
   gameMode: GameMode;
   gameHistory: BoardState[];
   chatMessages: Message[];
@@ -30,6 +33,7 @@ export default function InRoomPanel({
   gameIsTerminal,
   currentRoom,
   playerRole,
+  roomPlayers,
   gameMode,
   gameHistory,
   chatMessages,
@@ -39,9 +43,19 @@ export default function InRoomPanel({
   onSendMessage,
 }: InRoomPanelProps) {
   const isAiGame = gameMode === 'AI';
+  const latestBoard = gameHistory[gameHistory.length - 1];
+  const xIsNext = latestBoard ? latestBoard.xIsNext : true;
 
   return (
     <div className="game-container">
+      <MatchPlayersBar
+        players={roomPlayers}
+        playerRole={playerRole}
+        xIsNext={xIsNext}
+        isInGame={isInGame}
+        gameIsTerminal={gameIsTerminal}
+      />
+
       {isInGame && (
         <>
           {!gameIsTerminal && (

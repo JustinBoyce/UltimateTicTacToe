@@ -11,12 +11,14 @@ import { runMultiUserPvpScenario } from './scenarios/multiUserPvp.mjs';
 import { runReconnectScenario } from './scenarios/reconnect.mjs';
 import { runAiModeScenario } from './scenarios/aiMode.mjs';
 import { runConcurrentRoomsScenario } from './scenarios/concurrentRooms.mjs';
+import { runAccountsScenario } from './scenarios/accounts.mjs';
 
 const SCENARIO_RUNNERS = {
   'multi-user-pvp': runMultiUserPvpScenario,
   reconnect: runReconnectScenario,
   'ai-mode': runAiModeScenario,
   'concurrent-rooms': runConcurrentRoomsScenario,
+  accounts: runAccountsScenario,
 };
 
 async function main() {

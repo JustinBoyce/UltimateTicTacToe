@@ -4,9 +4,12 @@ import java.time.Instant;
 import java.util.UUID;
 
 import com.corundumstudio.socketio.SocketIOClient;
+import com.uttt.utttapi.auth.PlayerIdentityDto;
+import com.uttt.utttapi.auth.RoomPlayersDto;
 import com.uttt.utttapi.game.UltimateTicTacToe;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.state.State;
+import com.uttt.utttapi.match.MatchHistoryService;
 
 import lombok.Data;
 
@@ -29,6 +32,15 @@ public class Room {
     private UUID playerXToken;
     private UUID playerOToken;
     private UUID disconnectedPlayerToken;
+    private UUID playerXUserId;
+    private UUID playerOUserId;
+    private String playerXDisplayName;
+    private String playerXAvatarUrl;
+    private String playerODisplayName;
+    private String playerOAvatarUrl;
+    private int roundNumber = 1;
+    private boolean debugModified;
+    private boolean matchRecordedForRound;
 
     public Room(String roomId) {
         this.roomId = roomId;
@@ -134,5 +146,63 @@ public class Room {
 
     public void updateActivity() {
         this.lastActivity = Instant.now();
+    }
+
+    public UUID getUserIdForRole(String role) {
+        if ("X".equals(role)) {
+            return playerXUserId;
+        }
+        if ("O".equals(role)) {
+            return playerOUserId;
+        }
+        return null;
+    }
+
+    public String getDisplayNameForRole(String role) {
+        if (isAiGame() && role != null && role.equals(aiRole)) {
+            return MatchHistoryService.formatAiDisplayName(aiDifficulty);
+        }
+        if ("X".equals(role)) {
+            return playerXDisplayName != null && !playerXDisplayName.isBlank() ? playerXDisplayName : "Guest";
+        }
+        if ("O".equals(role)) {
+            return playerODisplayName != null && !playerODisplayName.isBlank() ? playerODisplayName : "Guest";
+        }
+        return "Guest";
+    }
+
+    public String getAvatarUrlForRole(String role) {
+        if (isAiGame() && role != null && role.equals(aiRole)) {
+            return null;
+        }
+        if ("X".equals(role)) {
+            return playerXAvatarUrl;
+        }
+        if ("O".equals(role)) {
+            return playerOAvatarUrl;
+        }
+        return null;
+    }
+
+    public RoomPlayersDto buildRoomPlayers() {
+        return new RoomPlayersDto(buildIdentityForRole("X"), buildIdentityForRole("O"));
+    }
+
+    private PlayerIdentityDto buildIdentityForRole(String role) {
+        if (isAiGame() && role.equals(aiRole)) {
+            return PlayerIdentityDto.ai(MatchHistoryService.formatAiDisplayName(aiDifficulty));
+        }
+        UUID userId = "X".equals(role) ? playerXUserId : playerOUserId;
+        if (userId != null) {
+            String name = "X".equals(role) ? playerXDisplayName : playerODisplayName;
+            String avatar = "X".equals(role) ? playerXAvatarUrl : playerOAvatarUrl;
+            return PlayerIdentityDto.user(
+                    name != null && !name.isBlank() ? name : "Player",
+                    avatar);
+        }
+        boolean seatOccupied = "X".equals(role)
+                ? (playerXToken != null || player1 != null)
+                : (playerOToken != null || player2 != null);
+        return seatOccupied ? PlayerIdentityDto.guest() : null;
     }
 }

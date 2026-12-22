@@ -4,11 +4,21 @@ import {
   clearRoomSession,
 } from '../../utils/roomSession';
 import {
+  saveAuthSessionToken,
+  loadAuthSessionToken,
+  clearAuthSessionToken,
+} from '../../utils/authSession';
+import {
   materializeStateHistory,
   type ReplayCache,
 } from '../../game/stateReplay';
+import { isGameTerminal } from '../../game/gameUtils';
 import type {
+  AccountSummary,
+  AuthErrorMessage,
+  AuthStateMessage,
   RoomMessage,
+  RoomPlayersUpdatedMessage,
   StateMessage,
   Message,
   RoomClosedMessage,
@@ -18,6 +28,10 @@ import type { GameSessionSocketContext } from './types';
 const SOCKET_EVENTS = [
   'connect',
   'disconnect',
+  'auth_state',
+  'auth_error',
+  'account_summary',
+  'room_players_updated',
   'player_joined',
   'game_started',
   'player_disconnected',
@@ -32,8 +46,14 @@ const SOCKET_EVENTS = [
 export function registerGameSessionSocketListeners(
   ctx: GameSessionSocketContext
 ): () => void {
-  const { socket, refs, reconnect, setters, resetLobbyState } = ctx;
-  const { currentRoomRef, playerRoleRef } = refs;
+  const { socket, refs, reconnect, setters, resetLobbyState, requestAccountSummary } = ctx;
+  const {
+    currentRoomRef,
+    playerRoleRef,
+    authUserRef,
+    pendingHistoryAppendRef,
+    wasTerminalRef,
+  } = refs;
   const {
     wasInRoomRef,
     pendingSelfReconnectRef,
@@ -50,6 +70,7 @@ export function registerGameSessionSocketListeners(
     setCurrentRoom,
     setPlayerRole,
     setRoomStatus,
+    setRoomPlayers,
     setGameMode,
     setAiDifficulty,
     setAiRole,
@@ -57,6 +78,13 @@ export function registerGameSessionSocketListeners(
     setChatMessages,
     setErrorMessage,
     setStatusMessage,
+    setAuthUser,
+    setAuthBusy,
+    setAuthError,
+    setGoogleConfiguredOnServer,
+    setGoogleNonce,
+    setAccountSummary,
+    setAccountSummaryLoading,
   } = setters;
 
   let replayCache: ReplayCache | null = null;
@@ -66,6 +94,9 @@ export function registerGameSessionSocketListeners(
     setGameMode(mode);
     setAiDifficulty(mode === 'AI' ? (data.aiDifficulty ?? null) : null);
     setAiRole(mode === 'AI' ? (data.aiRole ?? null) : null);
+    if (data.players !== undefined) {
+      setRoomPlayers(data.players ?? null);
+    }
     return {
       gameMode: mode,
       aiDifficulty: mode === 'AI' ? (data.aiDifficulty ?? null) : null,
@@ -96,12 +127,16 @@ export function registerGameSessionSocketListeners(
     setIsConnected(true);
     setStatusMessage('Connected');
     console.log('Connected:', socket.id);
+    const savedSessionToken = loadAuthSessionToken();
+    socket.emit('auth_resume', savedSessionToken ? { sessionToken: savedSessionToken } : {});
     tryReconnectOnConnect();
   });
 
   socket.on('disconnect', () => {
     setIsConnected(false);
     setStatusMessage('Disconnected');
+    setAuthBusy(false);
+    setGoogleNonce(null);
     const room = currentRoomRef.current;
     if (room) {
       setWasInRoom(room);
@@ -109,8 +144,78 @@ export function registerGameSessionSocketListeners(
     }
   });
 
+  socket.on('auth_state', (data: AuthStateMessage) => {
+    setAuthBusy(false);
+    if (typeof data?.googleConfigured === 'boolean') {
+      setGoogleConfiguredOnServer(data.googleConfigured);
+    }
+    if (data?.authenticated && data.user) {
+      const user = data.user;
+      setAuthUser(user);
+      authUserRef.current = user;
+      setGoogleNonce(null);
+      setAuthError(null);
+      if (data.sessionToken) {
+        saveAuthSessionToken(data.sessionToken);
+      }
+      if (data.reason === 'PROFILE_UPDATED') {
+        setAccountSummary((prev) => (prev ? { ...prev, user } : prev));
+      } else {
+        requestAccountSummary({ offset: 0, append: false });
+      }
+    } else {
+      setAuthUser(null);
+      authUserRef.current = null;
+      setGoogleNonce(data?.googleNonce ?? null);
+      setAccountSummary(null);
+      setAccountSummaryLoading(false);
+      if (data?.reason === 'SIGNED_OUT' || data?.reason === 'SESSION_EXPIRED') {
+        clearAuthSessionToken();
+      }
+    }
+  });
+
+  socket.on('auth_error', (data: AuthErrorMessage) => {
+    setAuthBusy(false);
+    setAccountSummaryLoading(false);
+    setAuthError(data?.message || 'Authentication failed');
+  });
+
+  socket.on('account_summary', (data: AccountSummary) => {
+    setAccountSummaryLoading(false);
+    if (!data) {
+      pendingHistoryAppendRef.current = false;
+      return;
+    }
+    const shouldAppend = pendingHistoryAppendRef.current;
+    pendingHistoryAppendRef.current = false;
+    setAccountSummary((prev) => {
+      if (!shouldAppend || !prev) {
+        return data;
+      }
+      const seen = new Set(prev.recentMatches.map((m) => m.id));
+      const merged = [...prev.recentMatches];
+      for (const item of data.recentMatches) {
+        if (!seen.has(item.id)) {
+          merged.push(item);
+        }
+      }
+      return {
+        ...data,
+        recentMatches: merged,
+      };
+    });
+  });
+
+  socket.on('room_players_updated', (data: RoomPlayersUpdatedMessage) => {
+    if (data?.room && data.room === currentRoomRef.current) {
+      setRoomPlayers(data.players ?? null);
+    }
+  });
+
   socket.on('player_joined', (data: RoomMessage) => {
     replayCache = null;
+    wasTerminalRef.current = false;
     const room = data.room || null;
     const role = data.playerRole || null;
     const aiMeta = applyRoomModeMeta(data);
@@ -129,6 +234,7 @@ export function registerGameSessionSocketListeners(
   });
 
   socket.on('game_started', (data: RoomMessage) => {
+    wasTerminalRef.current = false;
     const aiMeta = applyRoomModeMeta(data);
     setRoomStatus(data.roomStatus);
     setStatusMessage(aiMeta.gameMode === 'AI' ? 'Game started vs Computer!' : 'Game started!');
@@ -176,6 +282,7 @@ export function registerGameSessionSocketListeners(
 
   socket.on('room_timeout', (data: RoomMessage) => {
     replayCache = null;
+    wasTerminalRef.current = false;
     setRoomStatus(data.roomStatus);
     setStatusMessage('Opponent did not reconnect. Room closed.');
     resetLobbyState();
@@ -183,6 +290,7 @@ export function registerGameSessionSocketListeners(
 
   socket.on('room_closed', (data: RoomClosedMessage) => {
     replayCache = null;
+    wasTerminalRef.current = false;
     setStatusMessage(data.message);
     resetLobbyState();
   });
@@ -192,11 +300,17 @@ export function registerGameSessionSocketListeners(
     if (resolved) {
       replayCache = resolved.cache;
       setGameHistory(resolved.history);
+      const latest = resolved.history[resolved.history.length - 1];
+      const terminalNow = latest ? isGameTerminal(latest) : false;
+      if (terminalNow && !wasTerminalRef.current && authUserRef.current) {
+        requestAccountSummary({ offset: 0, append: false });
+      }
+      wasTerminalRef.current = terminalNow;
     }
   });
 
   socket.on('get_message', (data: Message) => {
-    setChatMessages((prev) => [...prev, data]);
+    setChatMessages((prev) => [...prev, { ...data, isSelf: false }]);
   });
 
   socket.on('error', (data: Message) => {

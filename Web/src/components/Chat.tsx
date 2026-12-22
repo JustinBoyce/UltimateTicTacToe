@@ -1,4 +1,5 @@
 import { useState, useEffect, useRef } from 'react';
+import Avatar from './Avatar';
 import { SendMessagePayload, Message } from '../types';
 
 interface ChatProps {
@@ -8,7 +9,6 @@ interface ChatProps {
   disabled?: boolean;
 }
 
-// TODO: Test the functionality of this after the BE has implemented it
 export default function Chat({ room, onSendMessage, messages, disabled }: ChatProps) {
   const [inputMessage, setInputMessage] = useState<string>('');
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -26,7 +26,7 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
       onSendMessage({
         type: 'CLIENT',
         room,
-        message: inputMessage.trim()
+        message: inputMessage.trim(),
       });
       setInputMessage('');
     }
@@ -46,11 +46,29 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
         {messages.length === 0 ? (
           <p className="chat-empty">No messages yet</p>
         ) : (
-          messages.map((msg, idx) => (
-            <div key={idx} className="chat-message">
-              <span className="chat-message-text">{msg.message}</span>
-            </div>
-          ))
+          messages.map((msg, idx) => {
+            const senderLabel = msg.senderName || (msg.isSelf ? 'You' : 'Opponent');
+            return (
+              <div
+                key={idx}
+                className={`chat-message ${msg.isSelf ? 'chat-message-self' : ''}`}
+              >
+                <div className="chat-message-header">
+                  <Avatar
+                    name={senderLabel}
+                    avatarUrl={msg.senderAvatarUrl}
+                    size="xs"
+                    isGuest={senderLabel === 'Guest' && !msg.senderAvatarUrl}
+                  />
+                  <span className="chat-message-sender">
+                    {senderLabel}
+                    {msg.senderRole ? ` (${msg.senderRole})` : ''}
+                  </span>
+                </div>
+                <span className="chat-message-text">{msg.message}</span>
+              </div>
+            );
+          })
         )}
         <div ref={messagesEndRef} />
       </div>
@@ -67,8 +85,8 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
           disabled={disabled}
           className="chat-input"
         />
-        <button 
-          onClick={handleSend} 
+        <button
+          onClick={handleSend}
           disabled={disabled || !inputMessage.trim()}
           className="chat-send-button"
         >
@@ -78,4 +96,3 @@ export default function Chat({ room, onSendMessage, messages, disabled }: ChatPr
     </div>
   );
 }
-

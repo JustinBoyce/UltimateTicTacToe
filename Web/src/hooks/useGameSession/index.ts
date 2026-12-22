@@ -1,10 +1,17 @@
 import { useEffect, useState, useCallback, useRef } from 'react';
+import { googleLogout } from '@react-oauth/google';
 import getSocket from '../../service/socket';
 import { isGameTerminal } from '../../game/gameUtils';
 import { createInitialGameHistory } from '../../game/initialGameState';
 import { clearRoomSession } from '../../utils/roomSession';
+import {
+  clearAuthSessionToken,
+  subscribeAuthTokenStorageChange,
+} from '../../utils/authSession';
 import type {
+  AccountSummary,
   AiDifficulty,
+  AuthUser,
   BoardState,
   Message,
   CreateRoomPayload,
@@ -14,14 +21,30 @@ import type {
   SendMessagePayload,
   GameMode,
   PlayerRole,
+  RoomPlayers,
   RoomStatus,
   LeaveRoomPayload,
 } from '../../types';
-import type { UseGameSessionResult, GameSessionSocketContext } from './types';
+import type {
+  FetchAccountSummaryOptions,
+  UseGameSessionResult,
+  GameSessionSocketContext,
+} from './types';
 import { useRoomReconnect } from './useRoomReconnect';
 import { registerGameSessionSocketListeners } from './socketListeners';
 
 export type { UseGameSessionResult } from './types';
+
+declare global {
+  interface Window {
+    __utttDevLogin?: (payload: {
+      subject: string;
+      displayName: string;
+      email?: string;
+      avatarUrl?: string;
+    }) => void;
+  }
+}
 
 export function useGameSession(): UseGameSessionResult {
   const [socket] = useState(() => getSocket());
@@ -29,6 +52,7 @@ export function useGameSession(): UseGameSessionResult {
   const [currentRoom, setCurrentRoom] = useState<string | null>(null);
   const [playerRole, setPlayerRole] = useState<PlayerRole>(null);
   const [roomStatus, setRoomStatus] = useState<RoomStatus | null>(null);
+  const [roomPlayers, setRoomPlayers] = useState<RoomPlayers | null>(null);
   const [gameMode, setGameMode] = useState<GameMode>('PVP');
   const [aiDifficulty, setAiDifficulty] = useState<AiDifficulty | null>(null);
   const [aiRole, setAiRole] = useState<PlayerRole>(null);
@@ -39,11 +63,23 @@ export function useGameSession(): UseGameSessionResult {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string>('Not connected');
 
+  const [authUser, setAuthUser] = useState<AuthUser | null>(null);
+  const [authBusy, setAuthBusy] = useState<boolean>(false);
+  const [authError, setAuthError] = useState<string | null>(null);
+  const [googleConfiguredOnServer, setGoogleConfiguredOnServer] = useState<boolean>(false);
+  const [googleNonce, setGoogleNonce] = useState<string | null>(null);
+  const [accountSummary, setAccountSummary] = useState<AccountSummary | null>(null);
+  const [accountSummaryLoading, setAccountSummaryLoading] = useState<boolean>(false);
+
   const currentRoomRef = useRef<string | null>(null);
   const playerRoleRef = useRef<PlayerRole>(null);
+  const authUserRef = useRef<AuthUser | null>(null);
+  const pendingHistoryAppendRef = useRef<boolean>(false);
+  const wasTerminalRef = useRef<boolean>(false);
 
   currentRoomRef.current = currentRoom;
   playerRoleRef.current = playerRole;
+  authUserRef.current = authUser;
 
   const reconnect = useRoomReconnect(socket);
 
@@ -56,6 +92,21 @@ export function useGameSession(): UseGameSessionResult {
     attemptRoomReconnect,
   } = reconnect;
 
+  const requestAccountSummary = useCallback(
+    (options?: FetchAccountSummaryOptions) => {
+      if (!authUserRef.current && !options?.append) {
+        // Still allow callers right after auth_state set authUserRef
+      }
+      pendingHistoryAppendRef.current = Boolean(options?.append);
+      setAccountSummaryLoading(true);
+      socket.emit('get_account_summary', {
+        historyLimit: options?.limit ?? 20,
+        historyOffset: options?.offset ?? 0,
+      });
+    },
+    [socket]
+  );
+
   const resetLobbyState = useCallback(() => {
     clearReconnectTimeout();
     clearReconnectRetryTimer();
@@ -63,21 +114,27 @@ export function useGameSession(): UseGameSessionResult {
     clearReconnectFlags();
     setWasInRoom(null);
     wasInRoomRef.current = null;
+    wasTerminalRef.current = false;
     setCurrentRoom(null);
     setPlayerRole(null);
     setRoomStatus(null);
+    setRoomPlayers(null);
     setGameMode('PVP');
     setAiDifficulty(null);
     setAiRole(null);
     setGameHistory(createInitialGameHistory());
     setChatMessages([]);
     setErrorMessage(null);
+    if (authUserRef.current) {
+      requestAccountSummary({ offset: 0, append: false });
+    }
   }, [
     clearReconnectTimeout,
     clearReconnectRetryTimer,
     clearReconnectFlags,
     setWasInRoom,
     wasInRoomRef,
+    requestAccountSummary,
   ]);
 
   useEffect(() => {
@@ -85,13 +142,20 @@ export function useGameSession(): UseGameSessionResult {
 
     const ctx: GameSessionSocketContext = {
       socket,
-      refs: { currentRoomRef, playerRoleRef },
+      refs: {
+        currentRoomRef,
+        playerRoleRef,
+        authUserRef,
+        pendingHistoryAppendRef,
+        wasTerminalRef,
+      },
       reconnect,
       setters: {
         setIsConnected,
         setCurrentRoom,
         setPlayerRole,
         setRoomStatus,
+        setRoomPlayers,
         setGameMode,
         setAiDifficulty,
         setAiRole,
@@ -99,19 +163,106 @@ export function useGameSession(): UseGameSessionResult {
         setChatMessages,
         setErrorMessage,
         setStatusMessage,
+        setAuthUser,
+        setAuthBusy,
+        setAuthError,
+        setGoogleConfiguredOnServer,
+        setGoogleNonce,
+        setAccountSummary,
+        setAccountSummaryLoading,
       },
       resetLobbyState,
+      requestAccountSummary,
     };
 
-    return registerGameSessionSocketListeners(ctx);
+    const cleanupListeners = registerGameSessionSocketListeners(ctx);
+
+    const cleanupStorage = subscribeAuthTokenStorageChange((newToken) => {
+      if (currentRoomRef.current) {
+        // Never disrupt an active game in another tab; auth will reconcile on next lobby return
+        return;
+      }
+      if (!newToken) {
+        if (authUserRef.current) {
+          socket.emit('auth_logout', { type: 'CLIENT', message: 'sync_logout' });
+        }
+      } else {
+        // Reconnect socket so Socket.IO handshake picks up the newly stored token
+        socket.disconnect();
+        socket.connect();
+      }
+    });
+
+    if (import.meta.env.DEV) {
+      window.__utttDevLogin = (payload) => {
+        setAuthBusy(true);
+        setAuthError(null);
+        socket.emit('auth_dev_login', payload);
+      };
+    }
+
+    return () => {
+      cleanupListeners();
+      cleanupStorage();
+      if (import.meta.env.DEV) {
+        delete window.__utttDevLogin;
+      }
+    };
   }, [
     socket,
     reconnect,
     resetLobbyState,
+    requestAccountSummary,
     attemptRoomReconnect,
     clearReconnectTimeout,
     clearReconnectRetryTimer,
   ]);
+
+  const signInWithGoogle = useCallback(
+    (idToken: string) => {
+      if (!idToken) {
+        setAuthError('Google sign-in did not return a credential.');
+        return;
+      }
+      setAuthBusy(true);
+      setAuthError(null);
+      socket.emit('auth_google', { idToken });
+    },
+    [socket]
+  );
+
+  const signOut = useCallback(() => {
+    setAuthBusy(true);
+    setAuthError(null);
+    clearAuthSessionToken();
+    try {
+      googleLogout();
+    } catch {
+      // Ignore if GIS script is not loaded
+    }
+    socket.emit('auth_logout', { type: 'CLIENT', message: 'logout' });
+  }, [socket]);
+
+  const updateDisplayName = useCallback(
+    (displayName: string) => {
+      setAuthBusy(true);
+      setAuthError(null);
+      socket.emit('update_profile', { displayName });
+    },
+    [socket]
+  );
+
+  const fetchAccountSummary = useCallback(
+    (options?: FetchAccountSummaryOptions) => {
+      if (!authUserRef.current) return;
+      requestAccountSummary(options);
+    },
+    [requestAccountSummary]
+  );
+
+  const dismissAuthError = useCallback(() => {
+    setAuthError(null);
+  }, []);
 
   const createRoom = useCallback(
     (payload: CreateRoomPayload) => {
@@ -137,6 +288,20 @@ export function useGameSession(): UseGameSessionResult {
   const sendMessage = useCallback(
     (payload: SendMessagePayload) => {
       socket.emit('send_message', payload);
+      const user = authUserRef.current;
+      const role = playerRoleRef.current;
+      setChatMessages((prev) => [
+        ...prev,
+        {
+          type: 'CLIENT',
+          room: payload.room,
+          message: payload.message,
+          senderName: user ? user.displayName : 'You',
+          senderRole: role,
+          senderAvatarUrl: user ? user.avatarUrl : null,
+          isSelf: true,
+        },
+      ]);
     },
     [socket]
   );
@@ -186,6 +351,7 @@ export function useGameSession(): UseGameSessionResult {
     currentRoom,
     playerRole,
     roomStatus,
+    roomPlayers,
     gameMode,
     aiDifficulty,
     aiRole,
@@ -195,7 +361,19 @@ export function useGameSession(): UseGameSessionResult {
     statusMessage,
     isInGame,
     gameIsTerminal,
+    authUser,
+    authBusy,
+    authError,
+    googleConfiguredOnServer,
+    googleNonce,
+    accountSummary,
+    accountSummaryLoading,
     dismissError,
+    dismissAuthError,
+    signInWithGoogle,
+    signOut,
+    updateDisplayName,
+    fetchAccountSummary,
     createRoom,
     createAiRoom,
     joinRoom,

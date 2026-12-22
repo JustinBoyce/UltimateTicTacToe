@@ -17,6 +17,10 @@ import com.uttt.utttapi.room.RoomStatus;
 public class RoomMapper {
 
     public RoomEntity toNewEntity(String roomId, UUID playerXToken) {
+        return toNewEntity(roomId, playerXToken, null);
+    }
+
+    public RoomEntity toNewEntity(String roomId, UUID playerXToken, UUID playerXUserId) {
         RoomEntity entity = new RoomEntity();
         entity.setRoomId(roomId);
         entity.setRecordStatus(RecordStatus.ACTIVE);
@@ -28,6 +32,10 @@ public class RoomMapper {
         entity.setGameState(PersistedGameState.compact(null, List.of()));
         entity.setPlayerXToken(playerXToken);
         entity.setPlayerOToken(null);
+        entity.setPlayerXUserId(playerXUserId);
+        entity.setPlayerOUserId(null);
+        entity.setRoundNumber(1);
+        entity.setDebugModified(false);
         entity.setDisconnectedPlayerToken(null);
         entity.setDisconnectAt(null);
         Instant now = Instant.now();
@@ -43,6 +51,16 @@ public class RoomMapper {
             String humanRole,
             AiDifficulty aiDifficulty,
             String aiRole) {
+        return toNewAiEntity(roomId, humanToken, null, humanRole, aiDifficulty, aiRole);
+    }
+
+    public RoomEntity toNewAiEntity(
+            String roomId,
+            UUID humanToken,
+            UUID humanUserId,
+            String humanRole,
+            AiDifficulty aiDifficulty,
+            String aiRole) {
         RoomEntity entity = new RoomEntity();
         entity.setRoomId(roomId);
         entity.setRecordStatus(RecordStatus.ACTIVE);
@@ -54,6 +72,10 @@ public class RoomMapper {
         entity.setGameState(PersistedGameState.compact(null, List.of()));
         entity.setPlayerXToken("X".equals(humanRole) ? humanToken : null);
         entity.setPlayerOToken("O".equals(humanRole) ? humanToken : null);
+        entity.setPlayerXUserId("X".equals(humanRole) ? humanUserId : null);
+        entity.setPlayerOUserId("O".equals(humanRole) ? humanUserId : null);
+        entity.setRoundNumber(1);
+        entity.setDebugModified(false);
         entity.setDisconnectedPlayerToken(null);
         entity.setDisconnectAt(null);
         Instant now = Instant.now();
@@ -72,6 +94,10 @@ public class RoomMapper {
         entity.setGameState(GameStateCodec.encode(room.getGame()));
         entity.setPlayerXToken(room.getPlayerXToken());
         entity.setPlayerOToken(room.getPlayerOToken());
+        entity.setPlayerXUserId(room.getPlayerXUserId());
+        entity.setPlayerOUserId(room.getPlayerOUserId());
+        entity.setRoundNumber(Math.max(1, room.getRoundNumber()));
+        entity.setDebugModified(room.isDebugModified());
         entity.setDisconnectedPlayerToken(room.getDisconnectedPlayerToken());
         entity.setDisconnectAt(room.getDisconnectTime());
         entity.setLastActivity(room.getLastActivity() != null ? room.getLastActivity() : Instant.now());
@@ -87,6 +113,10 @@ public class RoomMapper {
         room.setAiRole(entity.getAiRole());
         room.setPlayerXToken(entity.getPlayerXToken());
         room.setPlayerOToken(entity.getPlayerOToken());
+        room.setPlayerXUserId(entity.getPlayerXUserId());
+        room.setPlayerOUserId(entity.getPlayerOUserId());
+        room.setRoundNumber(entity.getRoundNumber() != null && entity.getRoundNumber() > 0 ? entity.getRoundNumber() : 1);
+        room.setDebugModified(entity.isDebugModified());
         room.setDisconnectedPlayerToken(entity.getDisconnectedPlayerToken());
         room.setDisconnectTime(entity.getDisconnectAt());
         room.setCreatedAt(entity.getCreatedAt());

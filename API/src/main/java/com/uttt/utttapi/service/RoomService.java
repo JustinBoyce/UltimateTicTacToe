@@ -3,8 +3,11 @@ package com.uttt.utttapi.service;
 import java.sql.SQLException;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
@@ -21,15 +24,22 @@ import org.springframework.stereotype.Service;
 
 import com.corundumstudio.socketio.SocketIOClient;
 import com.corundumstudio.socketio.SocketIOServer;
+import com.uttt.utttapi.auth.AuthException;
+import com.uttt.utttapi.auth.AuthService;
+import com.uttt.utttapi.auth.AuthenticatedSocketUser;
+import com.uttt.utttapi.auth.SocketAuthRegistry;
+import com.uttt.utttapi.auth.UserEntity;
 import com.uttt.utttapi.game.CompactBoard;
 import com.uttt.utttapi.game.GameOutcomeResolver;
 import com.uttt.utttapi.game.UltimateTicTacToe;
 import com.uttt.utttapi.game.ai.AiDifficulty;
 import com.uttt.utttapi.game.ai.AiMove;
+import com.uttt.utttapi.match.MatchHistoryService;
 import com.uttt.utttapi.messages.Message;
 import com.uttt.utttapi.messages.MessageType;
 import com.uttt.utttapi.messages.serverMessages.RoomClosedMessage;
 import com.uttt.utttapi.messages.serverMessages.RoomMessage;
+import com.uttt.utttapi.messages.serverMessages.RoomPlayersUpdatedMessage;
 import com.uttt.utttapi.messages.serverMessages.StateMessage;
 import com.uttt.utttapi.persistence.RoomEntity;
 import com.uttt.utttapi.persistence.RoomMapper;
@@ -67,6 +77,9 @@ public class RoomService {
     private final RoomMapper roomMapper;
     private final RoomIdGenerator roomIdGenerator;
     private final AiTurnScheduler aiTurnScheduler;
+    private final SocketAuthRegistry socketAuthRegistry;
+    private final AuthService authService;
+    private final MatchHistoryService matchHistoryService;
     private final long dbSweepIntervalSeconds;
     private final long retentionDays;
 
@@ -77,6 +90,21 @@ public class RoomService {
             RoomIdGenerator roomIdGenerator,
             AiTurnScheduler aiTurnScheduler) {
         this(server, roomPersistenceService, roomMapper, roomIdGenerator, aiTurnScheduler,
+                null, null, null,
+                DEFAULT_DB_SWEEP_INTERVAL_SECONDS, DEFAULT_RETENTION_DAYS);
+    }
+
+    public RoomService(
+            SocketIOServer server,
+            RoomPersistenceService roomPersistenceService,
+            RoomMapper roomMapper,
+            RoomIdGenerator roomIdGenerator,
+            AiTurnScheduler aiTurnScheduler,
+            SocketAuthRegistry socketAuthRegistry,
+            AuthService authService,
+            MatchHistoryService matchHistoryService) {
+        this(server, roomPersistenceService, roomMapper, roomIdGenerator, aiTurnScheduler,
+                socketAuthRegistry, authService, matchHistoryService,
                 DEFAULT_DB_SWEEP_INTERVAL_SECONDS, DEFAULT_RETENTION_DAYS);
     }
 
@@ -87,6 +115,9 @@ public class RoomService {
             RoomMapper roomMapper,
             RoomIdGenerator roomIdGenerator,
             AiTurnScheduler aiTurnScheduler,
+            SocketAuthRegistry socketAuthRegistry,
+            AuthService authService,
+            MatchHistoryService matchHistoryService,
             @Value("${uttt.rooms.db-sweep-interval-seconds:300}") long dbSweepIntervalSeconds,
             @Value("${uttt.rooms.retention-days:30}") long retentionDays) {
         for (int i = 0; i < LOCK_STRIPES; i++) {
@@ -97,6 +128,9 @@ public class RoomService {
         this.roomMapper = roomMapper;
         this.roomIdGenerator = roomIdGenerator;
         this.aiTurnScheduler = aiTurnScheduler;
+        this.socketAuthRegistry = socketAuthRegistry;
+        this.authService = authService;
+        this.matchHistoryService = matchHistoryService;
         this.dbSweepIntervalSeconds = dbSweepIntervalSeconds;
         this.retentionDays = retentionDays;
     }
@@ -143,13 +177,21 @@ public class RoomService {
 
         String roomId;
         Room room;
+        AuthenticatedSocketUser authUser = getAuthenticatedUser(client);
+        UUID playerXUserId = authUser != null ? authUser.userId() : null;
         try {
             UUID playerXToken = UUID.randomUUID();
-            RoomEntity entity = insertWithUniqueRoomId(
-                    candidate -> roomPersistenceService.insertNewRoom(candidate, playerXToken));
+            RoomEntity entity = insertWithUniqueRoomId(candidate -> playerXUserId != null
+                    ? roomPersistenceService.insertNewRoom(candidate, playerXToken, playerXUserId)
+                    : roomPersistenceService.insertNewRoom(candidate, playerXToken));
             roomId = entity.getRoomId();
             room = roomMapper.toRoom(entity);
             room.setPlayerXToken(playerXToken);
+            room.setPlayerXUserId(playerXUserId);
+            if (authUser != null) {
+                room.setPlayerXDisplayName(authUser.displayName());
+                room.setPlayerXAvatarUrl(authUser.avatarUrl());
+            }
             room.setPlayer1(client);
         } catch (RuntimeException ex) {
             playerToRoom.remove(sessionId, CREATING_ROOM_SENTINEL);
@@ -181,11 +223,14 @@ public class RoomService {
         String aiRole = "X".equals(humanRole) ? "O" : "X";
         String roomId;
         Room room;
+        AuthenticatedSocketUser authUser = getAuthenticatedUser(client);
+        UUID humanUserId = authUser != null ? authUser.userId() : null;
         try {
             UUID humanToken = UUID.randomUUID();
 
-            RoomEntity entity = insertWithUniqueRoomId(candidate -> roomPersistenceService.insertNewAiRoom(
-                    candidate, humanToken, humanRole, difficulty, aiRole));
+            RoomEntity entity = insertWithUniqueRoomId(candidate -> humanUserId != null
+                    ? roomPersistenceService.insertNewAiRoom(candidate, humanToken, humanUserId, humanRole, difficulty, aiRole)
+                    : roomPersistenceService.insertNewAiRoom(candidate, humanToken, humanRole, difficulty, aiRole));
             roomId = entity.getRoomId();
             room = roomMapper.toRoom(entity);
             room.setGameMode(GameMode.AI);
@@ -194,9 +239,19 @@ public class RoomService {
             room.setStatus(RoomStatus.IN_PROGRESS);
             if ("X".equals(humanRole)) {
                 room.setPlayerXToken(humanToken);
+                room.setPlayerXUserId(humanUserId);
+                if (authUser != null) {
+                    room.setPlayerXDisplayName(authUser.displayName());
+                    room.setPlayerXAvatarUrl(authUser.avatarUrl());
+                }
                 room.setPlayer1(client);
             } else {
                 room.setPlayerOToken(humanToken);
+                room.setPlayerOUserId(humanUserId);
+                if (authUser != null) {
+                    room.setPlayerODisplayName(authUser.displayName());
+                    room.setPlayerOAvatarUrl(authUser.avatarUrl());
+                }
                 room.setPlayer2(client);
             }
         } catch (RuntimeException ex) {
@@ -339,6 +394,14 @@ public class RoomService {
                 return null;
             }
 
+            AuthenticatedSocketUser authUser = getAuthenticatedUser(client);
+            UUID joinerUserId = authUser != null ? authUser.userId() : null;
+            if (joinerUserId != null && joinerUserId.equals(room.getPlayerXUserId())) {
+                log.warn("User {} attempted to join their own room {}", joinerUserId, normalizedRoomId);
+                throw new AuthException("SELF_JOIN_NOT_ALLOWED",
+                        "You cannot join your own room with the same account");
+            }
+
             UUID sessionId = client.getSessionId();
             String existingRoomId = playerToRoom.putIfAbsent(sessionId, normalizedRoomId);
             if (existingRoomId != null && !existingRoomId.equals(normalizedRoomId)) {
@@ -349,6 +412,11 @@ public class RoomService {
             UUID playerOToken = UUID.randomUUID();
             room.setPlayer2(client);
             room.setPlayerOToken(playerOToken);
+            room.setPlayerOUserId(joinerUserId);
+            if (authUser != null) {
+                room.setPlayerODisplayName(authUser.displayName());
+                room.setPlayerOAvatarUrl(authUser.avatarUrl());
+            }
             room.setStatus(RoomStatus.IN_PROGRESS);
             room.updateActivity();
             try {
@@ -356,6 +424,9 @@ public class RoomService {
             } catch (RuntimeException ex) {
                 room.setPlayer2(null);
                 room.setPlayerOToken(null);
+                room.setPlayerOUserId(null);
+                room.setPlayerODisplayName(null);
+                room.setPlayerOAvatarUrl(null);
                 room.setStatus(RoomStatus.WAITING_FOR_PLAYER);
                 if (existingRoomId == null) {
                     playerToRoom.remove(sessionId, normalizedRoomId);
@@ -400,7 +471,8 @@ public class RoomService {
         if (room == null || room.getDbId() == null) {
             return;
         }
-        GameOutcomeResolver.resolveOutcome(room.getGame()).ifPresent(outcome -> {
+        Optional<GameResult> resolvedOutcome = GameOutcomeResolver.resolveOutcome(room.getGame());
+        resolvedOutcome.ifPresent(outcome -> {
             room.setGameResult(outcome);
             room.setStatus(RoomStatus.ENDED);
         });
@@ -410,6 +482,16 @@ public class RoomService {
         room.setStatus(updated.getStatus());
         room.setVersion(updated.getVersion());
         cacheRoom(room);
+
+        if (resolvedOutcome.isPresent() && !room.isMatchRecordedForRound() && matchHistoryService != null) {
+            try {
+                matchHistoryService.recordCompletedRound(room, resolvedOutcome.get());
+                room.setMatchRecordedForRound(true);
+            } catch (Exception ex) {
+                log.error("Failed to record match history for room {} round {}",
+                        room.getRoomId(), room.getRoundNumber(), ex);
+            }
+        }
     }
 
     public void resetGameState(Room room) {
@@ -417,6 +499,9 @@ public class RoomService {
         room.setGame(new UltimateTicTacToe());
         room.setGameResult(null);
         room.setStatus(RoomStatus.IN_PROGRESS);
+        room.setRoundNumber(Math.max(1, room.getRoundNumber()) + 1);
+        room.setDebugModified(false);
+        room.setMatchRecordedForRound(false);
         room.updateActivity();
         persistRoom(room);
     }
@@ -533,6 +618,23 @@ public class RoomService {
                 return null;
             }
 
+            UUID seatUserId = room.getUserIdForRole(role);
+            AuthenticatedSocketUser reconnectingUser = getAuthenticatedUser(client);
+            if (seatUserId != null && reconnectingUser != null && !seatUserId.equals(reconnectingUser.userId())) {
+                log.warn("Authenticated user {} does not match seat {} owner {} in room {}",
+                        reconnectingUser.userId(), role, seatUserId, normalizedRoomId);
+                return null;
+            }
+            if (seatUserId != null && reconnectingUser != null && seatUserId.equals(reconnectingUser.userId())) {
+                if ("X".equals(role)) {
+                    room.setPlayerXDisplayName(reconnectingUser.displayName());
+                    room.setPlayerXAvatarUrl(reconnectingUser.avatarUrl());
+                } else {
+                    room.setPlayerODisplayName(reconnectingUser.displayName());
+                    room.setPlayerOAvatarUrl(reconnectingUser.avatarUrl());
+                }
+            }
+
             if (room.getStatus() == RoomStatus.WAITING_RECONNECT) {
                 if (!token.equals(room.getDisconnectedPlayerToken())) {
                     log.warn("Token is not the disconnected player for room {}", normalizedRoomId);
@@ -552,6 +654,47 @@ public class RoomService {
 
     public boolean isSessionInRoom(String roomId, UUID sessionId) {
         return roomId != null && roomId.equals(playerToRoom.get(sessionId));
+    }
+
+    public boolean isClientInAnyRoom(UUID sessionId) {
+        return sessionId != null && playerToRoom.containsKey(sessionId);
+    }
+
+    public void onUserDisplayNameUpdated(UUID userId, String newDisplayName) {
+        if (userId == null || newDisplayName == null) {
+            return;
+        }
+        for (Room cached : rooms.values().toArray(new Room[0])) {
+            String roomId = cached.getRoomId();
+            if (roomId == null) {
+                continue;
+            }
+            if (!userId.equals(cached.getPlayerXUserId()) && !userId.equals(cached.getPlayerOUserId())) {
+                continue;
+            }
+            synchronized (getRoomLock(roomId)) {
+                Room current = rooms.get(roomId);
+                if (current == null) {
+                    continue;
+                }
+                boolean updated = false;
+                if (userId.equals(current.getPlayerXUserId())) {
+                    current.setPlayerXDisplayName(newDisplayName);
+                    updated = true;
+                }
+                if (userId.equals(current.getPlayerOUserId())) {
+                    current.setPlayerODisplayName(newDisplayName);
+                    updated = true;
+                }
+                if (updated) {
+                    RoomPlayersUpdatedMessage msg = new RoomPlayersUpdatedMessage(
+                            MessageType.SERVER, roomId, current.buildRoomPlayers());
+                    for (SocketIOClient roomClient : server.getRoomOperations(roomId).getClients()) {
+                        roomClient.sendEvent("room_players_updated", msg);
+                    }
+                }
+            }
+        }
     }
 
     public void leaveRoom(SocketIOClient client) {
@@ -647,13 +790,18 @@ public class RoomService {
     }
 
     void purgeExpiredInactiveRooms() {
-        if (retentionDays <= 0) {
-            return;
+        if (retentionDays > 0) {
+            Instant cutoff = Instant.now().minus(Duration.ofDays(retentionDays));
+            int deleted = roomPersistenceService.purgeInactiveRoomsClosedBefore(cutoff);
+            if (deleted > 0) {
+                log.info("Purged {} inactive rooms closed before {}", deleted, cutoff);
+            }
         }
-        Instant cutoff = Instant.now().minus(Duration.ofDays(retentionDays));
-        int deleted = roomPersistenceService.purgeInactiveRoomsClosedBefore(cutoff);
-        if (deleted > 0) {
-            log.info("Purged {} inactive rooms closed before {}", deleted, cutoff);
+        if (authService != null) {
+            int purgedSessions = authService.purgeExpiredAndRevokedSessions();
+            if (purgedSessions > 0) {
+                log.info("Purged {} expired/revoked auth sessions", purgedSessions);
+            }
         }
     }
 
@@ -742,10 +890,46 @@ public class RoomService {
         }
         return roomPersistenceService.findActiveByRoomId(roomId)
                 .map(room -> {
+                    hydratePlayerIdentities(room);
                     cacheRoom(room);
                     return room;
                 })
                 .orElse(null);
+    }
+
+    private void hydratePlayerIdentities(Room room) {
+        if (room == null || authService == null) {
+            return;
+        }
+        List<UUID> ids = new ArrayList<>(2);
+        if (room.getPlayerXUserId() != null) {
+            ids.add(room.getPlayerXUserId());
+        }
+        if (room.getPlayerOUserId() != null) {
+            ids.add(room.getPlayerOUserId());
+        }
+        if (ids.isEmpty()) {
+            return;
+        }
+        Map<UUID, UserEntity> users = authService.findUsersByIds(ids);
+        if (room.getPlayerXUserId() != null) {
+            UserEntity userX = users.get(room.getPlayerXUserId());
+            if (userX != null) {
+                room.setPlayerXDisplayName(userX.getDisplayName());
+                room.setPlayerXAvatarUrl(userX.getAvatarUrl());
+            }
+        }
+        if (room.getPlayerOUserId() != null) {
+            UserEntity userO = users.get(room.getPlayerOUserId());
+            if (userO != null) {
+                room.setPlayerODisplayName(userO.getDisplayName());
+                room.setPlayerOAvatarUrl(userO.getAvatarUrl());
+            }
+        }
+    }
+
+    private AuthenticatedSocketUser getAuthenticatedUser(SocketIOClient client) {
+        return socketAuthRegistry != null ? socketAuthRegistry.getUser(client).orElse(null) : null;
     }
 
     private void cacheRoom(Room room) {
@@ -840,7 +1024,8 @@ public class RoomService {
                 token,
                 room.getGameMode(),
                 room.getAiDifficulty(),
-                room.getAiRole());
+                room.getAiRole(),
+                room.buildRoomPlayers());
     }
 
     private static String stringifyToken(UUID token) {

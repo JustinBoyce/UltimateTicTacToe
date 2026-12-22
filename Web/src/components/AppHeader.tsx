@@ -1,4 +1,5 @@
-import type { AiDifficulty, GameMode, PlayerRole } from '../types';
+import Avatar from './Avatar';
+import type { AiDifficulty, AuthUser, GameMode, PlayerRole } from '../types';
 
 export interface AppHeaderProps {
   isConnected: boolean;
@@ -8,7 +9,11 @@ export interface AppHeaderProps {
   gameMode: GameMode;
   aiDifficulty: AiDifficulty | null;
   errorMessage: string | null;
+  authUser: AuthUser | null;
+  authError: string | null;
   onDismissError: () => void;
+  onDismissAuthError: () => void;
+  onOpenAccountModal: () => void;
 }
 
 function formatDifficulty(difficulty: AiDifficulty | null): string {
@@ -24,7 +29,11 @@ export default function AppHeader({
   gameMode,
   aiDifficulty,
   errorMessage,
+  authUser,
+  authError,
   onDismissError,
+  onDismissAuthError,
+  onOpenAccountModal,
 }: AppHeaderProps) {
   return (
     <div className="app-header">
@@ -44,10 +53,41 @@ export default function AppHeader({
         {playerRole && (
           <span className="player-role">You are: {playerRole}</span>
         )}
+        <div className="account-header-control">
+          {authUser ? (
+            <button
+              type="button"
+              className="account-profile-pill"
+              onClick={onOpenAccountModal}
+              aria-label="Open account profile and stats"
+            >
+              <Avatar
+                name={authUser.displayName}
+                avatarUrl={authUser.avatarUrl}
+                size="xs"
+              />
+              <span className="account-pill-name">{authUser.displayName}</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="account-signin-header-button"
+              onClick={onOpenAccountModal}
+              disabled={!isConnected}
+            >
+              Sign in
+            </button>
+          )}
+        </div>
       </div>
       {errorMessage && (
         <div className="error-message" onClick={onDismissError}>
           ⚠️ {errorMessage} (click to dismiss)
+        </div>
+      )}
+      {authError && (
+        <div className="auth-error-banner" onClick={onDismissAuthError}>
+          ⚠️ {authError} (click to dismiss)
         </div>
       )}
     </div>

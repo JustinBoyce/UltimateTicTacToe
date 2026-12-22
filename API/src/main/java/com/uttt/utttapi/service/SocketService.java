@@ -28,16 +28,41 @@ public class SocketService {
     }
 
     public void sendMessage(String room, String eventName, SocketIOClient senderClient, String message) {
+        String roomId = RoomIdGenerator.normalize(room);
+        if (roomId == null || roomId.isEmpty()) {
+            log.warn("Chat message sent with missing room ID from session {}", senderClient.getSessionId());
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
+            return;
+        }
+
+        Room roomObj = roomService.getRoom(roomId);
+        if (roomObj == null) {
+            log.warn("Chat message sent to non-existent room {} from session {}", roomId, senderClient.getSessionId());
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "Room does not exist"));
+            return;
+        }
+
+        String senderRole = roomObj.getPlayerRole(senderClient);
+        if (senderRole == null) {
+            log.warn("Unauthorized chat message attempt in room {} from non-member session {}",
+                    roomId, senderClient.getSessionId());
+            senderClient.sendEvent("error", new Message(MessageType.SERVER, "You are not in this room"));
+            return;
+        }
+
+        String senderName = roomObj.getDisplayNameForRole(senderRole);
+        String senderAvatarUrl = roomObj.getAvatarUrlForRole(senderRole);
+
         int recipients = 0;
-        for (SocketIOClient client : senderClient.getNamespace().getRoomOperations(room).getClients()) {
+        for (SocketIOClient client : server.getRoomOperations(roomId).getClients()) {
             if (!client.getSessionId().equals(senderClient.getSessionId())) {
                 client.sendEvent(eventName,
-                        new Message(MessageType.SERVER, message));
+                        new Message(MessageType.SERVER, message, roomId, senderName, senderRole, senderAvatarUrl));
                 recipients++;
             }
         }
         log.debug("Relayed chat event {} in room {} from session {} to {} recipient(s)",
-                eventName, room, senderClient.getSessionId(), recipients);
+                eventName, roomId, senderClient.getSessionId(), recipients);
     }
 
     public void moveMade(String room, String eventName, SocketIOClient senderClient, int i, int j) {
@@ -201,6 +226,7 @@ public class SocketService {
             }
 
             roomService.cancelPendingAiMove(roomId);
+            roomObj.setDebugModified(true);
             game.applyAlmostWonTestState();
             roomService.saveRoom(roomObj);
             log.info("Applied almost-won test state in room {}", roomId);

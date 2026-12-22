@@ -25,11 +25,96 @@ export interface State {
   history?: BoardState[];
 }
 
+export interface PlayerIdentity {
+  displayName: string;
+  avatarUrl: string | null;
+  isGuest: boolean;
+  isAi: boolean;
+}
+
+export interface RoomPlayers {
+  X: PlayerIdentity | null;
+  O: PlayerIdentity | null;
+}
+
+export interface AuthUser {
+  id: string;
+  displayName: string;
+  avatarUrl: string | null;
+  email: string | null;
+  createdAt: string | null;
+}
+
+export type AuthStateReason =
+  | 'SIGNED_IN'
+  | 'RESTORED'
+  | 'PROFILE_UPDATED'
+  | 'SIGNED_OUT'
+  | 'SESSION_EXPIRED';
+
+export interface AuthStateMessage {
+  authenticated: boolean;
+  user?: AuthUser | null;
+  sessionToken?: string | null;
+  reason?: AuthStateReason | null;
+  googleConfigured?: boolean;
+  googleNonce?: string | null;
+}
+
+export interface AuthErrorMessage {
+  code: string;
+  message: string;
+}
+
+export interface RoomPlayersUpdatedMessage {
+  type: MessageType;
+  room: string;
+  players: RoomPlayers;
+}
+
+export interface MatchStatsBucket {
+  played: number;
+  wins: number;
+  losses: number;
+  draws: number;
+}
+
+export interface AccountStats {
+  overall: MatchStatsBucket;
+  pvp: MatchStatsBucket;
+  ai: MatchStatsBucket;
+}
+
+export interface MatchHistoryItem {
+  id: number;
+  roomCode: string;
+  gameMode: GameMode;
+  aiDifficulty: AiDifficulty | null;
+  myRole: 'X' | 'O';
+  opponentName: string;
+  opponentAvatarUrl: string | null;
+  outcome: 'WIN' | 'LOSS' | 'DRAW';
+  moveCount: number;
+  isDebugModified?: boolean;
+  endedAt: string | null;
+}
+
+export interface AccountSummary {
+  user: AuthUser;
+  stats: AccountStats;
+  recentMatches: MatchHistoryItem[];
+  hasMore: boolean;
+}
+
 export interface Message {
   type: MessageType;
   message: string;
   room?: string;
   playerToken?: string;
+  senderName?: string;
+  senderRole?: PlayerRole;
+  senderAvatarUrl?: string | null;
+  isSelf?: boolean;
 }
 
 export interface RoomMessage extends Message {
@@ -39,6 +124,7 @@ export interface RoomMessage extends Message {
   gameMode?: GameMode;
   aiDifficulty?: AiDifficulty | null;
   aiRole?: PlayerRole;
+  players?: RoomPlayers | null;
 }
 
 export interface MoveMade {

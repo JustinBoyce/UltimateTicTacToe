@@ -1,4 +1,5 @@
 import { io, Socket } from 'socket.io-client';
+import { loadAuthSessionToken } from '../utils/authSession';
 
 // TODO: Need to review if the non-singleton approach is necessary
 // Create socket instance - connection will be established when needed
@@ -19,7 +20,12 @@ function resolveSocketUrl(): string {
 
 export const getSocket = (): Socket => {
   if (!socket) {
-    socket = io(resolveSocketUrl());
+    socket = io(resolveSocketUrl(), {
+      auth: (cb) => {
+        const sessionToken = loadAuthSessionToken();
+        cb(sessionToken ? { sessionToken } : {});
+      },
+    });
   }
   return socket;
 };

@@ -5,6 +5,7 @@ import org.springframework.stereotype.Component;
 
 import com.corundumstudio.socketio.SocketIOServer;
 
+import jakarta.annotation.PreDestroy;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 
@@ -16,5 +17,10 @@ public class ServerCommandLineRunner implements CommandLineRunner {
     @Override
     public void run(String... args) throws Exception {
         server.start();
+    }
+
+    @PreDestroy
+    public void stop() {
+        server.stop();
     }
 }

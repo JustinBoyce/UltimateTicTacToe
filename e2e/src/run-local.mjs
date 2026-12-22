@@ -143,6 +143,10 @@ async function ensureApi(skipStart, logDir) {
     shell: true,
     detached: !IS_WIN,
     stdio: ['ignore', outFd, outFd],
+    env: {
+      ...process.env,
+      AUTH_DEV_LOGIN_ENABLED: process.env.AUTH_DEV_LOGIN_ENABLED ?? 'true',
+    },
   });
   fs.closeSync(outFd);
 

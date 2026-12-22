@@ -1,6 +1,10 @@
 import { useState } from 'react';
+import Avatar from './Avatar';
+import GoogleSignInButton from './GoogleSignInButton';
 import {
+  AccountSummary,
   AiDifficulty,
+  AuthUser,
   CreateAiRoomPayload,
   CreateRoomPayload,
   JoinRoomPayload,
@@ -13,6 +17,13 @@ interface RoomManagerProps {
   onCreateAiRoom: (payload: CreateAiRoomPayload) => void;
   onJoinRoom: (payload: JoinRoomPayload) => void;
   disabled?: boolean;
+  authUser: AuthUser | null;
+  authBusy: boolean;
+  googleConfiguredOnServer: boolean;
+  googleNonce: string | null;
+  accountSummary: AccountSummary | null;
+  onSignInWithGoogle: (idToken: string) => void;
+  onOpenAccountModal: () => void;
 }
 
 const DIFFICULTIES: { value: AiDifficulty; label: string }[] = [
@@ -32,6 +43,13 @@ export default function RoomManager({
   onCreateAiRoom,
   onJoinRoom,
   disabled,
+  authUser,
+  authBusy,
+  googleConfiguredOnServer,
+  googleNonce,
+  accountSummary,
+  onSignInWithGoogle,
+  onOpenAccountModal,
 }: RoomManagerProps) {
   const [joinRoomId, setJoinRoomId] = useState<string>('');
   const [difficulty, setDifficulty] = useState<AiDifficulty>('MEDIUM');
@@ -64,9 +82,61 @@ export default function RoomManager({
     }
   };
 
+  const overallStats = accountSummary?.stats?.overall;
+
   return (
     <div className="room-manager">
       <h2>Ultimate Tic Tac Toe</h2>
+
+      <div className="account-lobby-card">
+        {authUser ? (
+          <div className="account-lobby-signed-in">
+            <div className="account-lobby-identity">
+              <Avatar
+                name={authUser.displayName}
+                avatarUrl={authUser.avatarUrl}
+                size="md"
+              />
+              <div className="account-lobby-text">
+                <div className="account-lobby-greeting">
+                  Signed in as <strong>{authUser.displayName}</strong>
+                </div>
+                {overallStats && (
+                  <div className="account-lobby-stats-strip">
+                    <span>{overallStats.wins}W</span>
+                    <span>·</span>
+                    <span>{overallStats.losses}L</span>
+                    <span>·</span>
+                    <span>{overallStats.draws}D</span>
+                    <span>({overallStats.played} games)</span>
+                  </div>
+                )}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="account-lobby-profile-button"
+              onClick={onOpenAccountModal}
+            >
+              Profile &amp; History
+            </button>
+          </div>
+        ) : (
+          <div className="account-lobby-guest">
+            <div className="account-lobby-guest-text">
+              <strong>Playing as Guest</strong> — sign in with Google to save your
+              stats, match history, and display name.
+            </div>
+            <GoogleSignInButton
+              onCredential={onSignInWithGoogle}
+              disabled={Boolean(disabled) || authBusy}
+              googleConfiguredOnServer={googleConfiguredOnServer}
+              googleNonce={googleNonce}
+            />
+          </div>
+        )}
+      </div>
+
       <div className="room-input-group">
         <button
           onClick={handleCreateRoom}

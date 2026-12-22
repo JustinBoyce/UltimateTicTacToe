@@ -70,6 +70,18 @@ public class RoomEntity {
     @Column(name = "player_o_token")
     private UUID playerOToken;
 
+    @Column(name = "player_x_user_id")
+    private UUID playerXUserId;
+
+    @Column(name = "player_o_user_id")
+    private UUID playerOUserId;
+
+    @Column(name = "round_number", nullable = false)
+    private Integer roundNumber = 1;
+
+    @Column(name = "is_debug_modified", nullable = false)
+    private boolean debugModified;
+
     @Column(name = "disconnected_player_token")
     private UUID disconnectedPlayerToken;
 
